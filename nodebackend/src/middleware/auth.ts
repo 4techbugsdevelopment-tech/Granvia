@@ -43,6 +43,22 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   }
 
   req.user = user;
+  if (user.isReviewAccount) {
+    if (process.env.REVIEW_ACCOUNTS_ENABLED !== 'true' || process.env.REVIEW_DATA_MODE !== 'isolated' || user.reviewRevokedAt) {
+      return res.status(403).json({ message: 'This review account is currently unavailable.' });
+    }
+    const path = req.originalUrl.split('?')[0];
+    const mutation = !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
+    const externalOrFinancial = /\/(payments?|wallet|withdrawals?|payroll|recharge|sms|email|aadhaar\/send-otp)(\/|$)/i.test(path);
+    if ((user.role === 'super_admin' && mutation) || (mutation && externalOrFinancial)) {
+      await prisma.reviewAccountAudit.create({ data: { userId: user.id, action: 'blocked_sensitive_action', method: req.method, requestPath: path, statusCode: 403, ipAddress: req.ip, details: JSON.stringify({ role: user.role }) } }).catch(() => undefined);
+      return res.status(403).json({ message: 'This action is disabled for Play Store review accounts.' });
+    }
+    res.set('Cache-Control', 'no-store');
+    res.once('finish', () => {
+      void prisma.reviewAccountAudit.create({ data: { userId: user.id, action: 'review_request', method: req.method, requestPath: path, statusCode: res.statusCode, ipAddress: req.ip } }).catch(() => undefined);
+    });
+  }
   if (user.role === 'admin_employee' || user.role === 'employer_employee') {
     if (user.accountStatus !== 'active') return res.status(403).json({ message: 'Account is not active.' });
     try { await adminEmployeeSession(user); }

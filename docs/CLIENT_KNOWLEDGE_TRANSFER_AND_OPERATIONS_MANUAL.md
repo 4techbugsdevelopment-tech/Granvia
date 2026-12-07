@@ -2,9 +2,16 @@
 
 **Document purpose:** Complete, simple-English handover guide for business owners, administrators, employers, staff, and Associate Partners  
 **Prepared from:** Granvia source code and current project documents  
-**Source review date:** 12 November 2026  
+**Source review date:** 21 November 2026<br>
 **Audience:** A reader with no technical background  
 **Document status:** Client handover copy. Read the “Important readiness notes” before using the system for live money, statutory compliance, or government verification.
+
+### Latest updates included in this revision
+
+- **17 November 2026 — Minimum wage is advisory:** Granvia still assesses the job, shows the result, and stores the compliance snapshot/audit. A missing, stale, conflicting, or non-compliant result no longer blocks job creation, editing, activation, or Super Admin approval.
+- **14 November 2026 — Granvia employee access expanded:** A Granvia Employee Role can combine 16 platform modules and 7 assigned-company modules. The backend checks every protected module; hiding a menu or changing a URL does not grant access.
+- **14 November 2026 — One company selector:** Granvia employees use the single **Working Company** selector in the top header. The duplicate selector and department buttons were removed from the company workspace.
+- **13 November 2026 — Company employee login:** An Employer can create a company employee in **Manage Team**, assign exactly one company and an Employer Company Role, and revoke access without deleting the historical staff record.
 
 ---
 
@@ -55,6 +62,7 @@ Every function is explained using the same five questions requested for handover
 4. The application records LWF remittance details; it does not send the statutory payment to the government.
 5. Employer deletion is an archival access-removal process. Associate job, application, agreement, attendance, payment, and work-history records are retained.
 6. Associate deletion from the Super Admin Associate screen is different: the screen warns that it permanently removes the Associate and related records. Use Block for temporary access removal and delete only under an approved data-deletion procedure.
+7. The company-employee access migration `20261113120000_company_employee_access`, rebuilt backend, restarted workers, and new frontend build must all be deployed before these employee-access changes are treated as live. Source validation is not proof of production deployment.
 
 ---
 
@@ -63,8 +71,9 @@ Every function is explained using the same five questions requested for handover
 | Role | Main responsibility | Normal entry point | Data scope |
 |---|---|---|---|
 | **Super Admin** | Controls the whole Granvia platform | `/admin` | Platform-wide |
-| **Granvia Admin Employee** | Performs only the Super Admin modules assigned in the employee’s role | `/admin` | Assigned modules; Company departments are limited to assigned Employers/companies |
+| **Granvia Admin Employee** | Performs only the platform and assigned-company modules selected in the employee’s role | `/admin` | Assigned platform modules; company work is limited to explicitly selected companies |
 | **Employer** | Manages own companies, sites, jobs, hiring, attendance, payroll, wallet, and reports | `/employer` or Universal App | Own Employer account and companies |
+| **Employer Company Employee** | Performs selected company work for one Employer company | `/employer` | Exactly one assigned company and only the modules in the Employer Company Role |
 | **Associate Partner** | Completes profile, finds work, applies, attends, receives earnings, and requests withdrawal | `/guard` or Universal App | Own profile and own work records |
 | **Sub Admin** | Manages an assigned branch/portfolio, staff, verification work, and branch reports | `/sub-admin` or Universal App | Assigned branch and Employers |
 | **Sales Executive** | Manages assigned clients, client-authorised job posting, discounts, and manpower view | `/sales` or Universal App | Assigned client portfolio |
@@ -83,7 +92,7 @@ Every function is explained using the same five questions requested for handover
 | Universal App sign in | Employer, Associate, Sales, Sub Admin, Operations, Finance | Open Universal App and sign in once. | The app reads the account role and opens only that role’s workspace. | The correct role home screen opens. |
 | Employer self-registration | New Employer | Select Register, enter company/contact/location details, verify the mobile number when enabled, set a strong password, submit, and verify the email code when enforced. | Creates an Employer account, Employer profile, and initial company information. Full Employer operations remain dependent on verification. | Account is created and the user can sign in after required verification. |
 | Associate self-registration | New Associate Partner through Universal App | Select Associate Partner, enter name, type, mobile, email, location, and strong password; verify mobile and email where enabled. | Creates an Associate account and profile. Job eligibility still depends on completing required profile, documents, Aadhaar, and agreement. | Account is created; onboarding continues inside the Associate app. |
-| Internally created account | Super Admin or authorised Employer/Sub Admin | Create the employee, Associate, staff, Operations, Finance, Sales, or Sub Admin account in the relevant management screen. Assign a role and scope. | Gives access only to the assigned role and records. | The new user receives login details and signs in successfully. |
+| Internally created account | Super Admin or authorised Employer/Sub Admin | Create the employee, Associate, staff, Operations, Finance, Sales, or Sub Admin account in the relevant management screen. Assign a role and scope. For a company employee, assign an Employer Company Role and exactly one company. | Gives access only to the assigned role and records. | The new user receives login details and signs in successfully. |
 | Forgot password | Any login user | Select **Forgot password**, request the email code, enter the code, and choose a new strong password. | Revokes existing server login tokens and clears the current local session. | User signs in again with the new password. |
 | Strong password rule | All accounts | Use at least 6 characters with uppercase, lowercase, number, and special character. | Applied to registration, password reset, Associate creation, Employer staff, and Granvia employees. | Password is accepted and saved. |
 | Logout | Every signed-in user | Select **Logout** from the menu. | Removes the local login token; the Android/Universal App uses session-only login storage. | Login screen is shown. |
@@ -105,39 +114,43 @@ The Super Admin has platform-wide access. It should be given only to trusted Gra
 | Delete Associate | Super Admin only in normal governance | Select Delete only after confirming legal/data-retention approval. | Permanently removes the Associate and related application, attendance, verification, and agreement records according to the current delete operation. | Record is deleted and cannot be used for historical work reporting. |
 | Manage Employers | Super Admin; Admin Employee with **Employer Management** | Add an Employer when authorised; search, view, edit, approve/reject verification, declare Aadhaar, block/unblock, reset password, upload Employer/company logos, or open the Employer account in a new tab. | Affects Employer login, branding, companies, and ability to operate. Direct access keeps the Super Admin login and records the selected Employer context. | Employer is created and active/verified, rejected with reason, blocked, or archived. |
 | Archive/Delete Employer | Super Admin | Select Delete and confirm. The system closes open jobs, inactivates companies/sites, blocks wallet use, and revokes delegated access. | Employer can no longer sign in or operate. Associate applications, agreements, attendance, payments, and work history remain for reporting. | Employer status is deleted/archived and all future access is removed. |
-| Manage Jobs | Super Admin; Admin Employee with **Job Management** | Open **Manage Jobs**, inspect the Employer, site, job terms, salary structure, and minimum-wage result. Approve, reject with reason, or delete where authorised. | Pending jobs are not available to Associates. Approval publishes the job; rejection returns it for correction. | Job is Active, Rejected, Closed, or deleted under policy. |
-| Minimum-wage approval check | Super Admin with job/minimum-wage responsibility | Review the wage resolution and compliance result before approving a job. Do not approve a missing, ambiguous, stale, or non-compliant result without an authorised exception. | Stores a compliance snapshot on the job and controls publication. | Job has a defensible compliant result or remains blocked for correction. |
+| Manage Jobs | Super Admin; Admin Employee with **Manage Platform Jobs** | Open **Manage Jobs**, inspect the Employer, site, job terms, salary structure, and minimum-wage result. Approve, reject with reason, or delete where authorised. | Pending jobs are not available to Associates. Approval publishes the job; rejection returns it for correction. The wage result is recorded but does not automatically block approval. | Job is Active, Rejected, Closed, or deleted under policy. |
+| Minimum-wage advisory check | Super Admin or Admin Employee with **Minimum Wage** responsibility | Review the wage resolution and compliance result before approving a job. Escalate missing, ambiguous, stale, or non-compliant results under the client’s legal/compliance process. | Stores a compliance snapshot and audit on the job. The result is advisory and does not itself block save, activation, or approval. | The advisory is reviewed and recorded; the authorised approver makes the business/compliance decision. |
 | Attendance control | Super Admin; Admin Employee with **Attendance** | Filter by Employer, site, Associate, job, status, and date. Review location/time and Approve or Reject. Review exception requests separately. | Approval can trigger the configured settlement path; rejection prevents payment for that attendance. | Attendance becomes Approved/Verified or Rejected with the next action clear. |
 | Hiring workflow | Super Admin; Admin Employee with **Hiring Workflow** | Use the operational application/job screens for real decisions. Do not rely on any legacy sample hiring tiles if sample names are displayed. | Application statuses are visible to Employers, Operations, and Associates according to scope. | Candidate reaches rejected, selected, hired, joined, released, or other final status. |
 | Wallet recharge requests | Super Admin; Admin Employee with **Wallet & Payments** | Open **Wallet & Payments**, review a pending Employer request and independent proof of funds, then Complete/Allocate the exact approved amount. | Atomically increases Employer wallet/deposit totals, creates a ledger entry, completes the request, and notifies the Employer. | Request status is Completed and balances/transaction history match. |
 | Wallet and payment monitoring | Same as above | Filter by owner, type, status, reference, date, amount, or source. Review Employer balances and transaction rows. | Read-only operational monitoring; mock/admin credits are not bank proof. | Exception is reconciled or escalated with the reference retained. |
 | Reports | Super Admin; Admin Employee with **Reports** | Select Master Trackers, Operational, Financial, or Legacy views. Filter, refresh, page, and export CSV. Read warnings before using totals. | Platform-wide read-only reporting. Exports contain all matching rows up to the stated limit. | Report is reviewed/exported; no business record changes. |
 | Email Logs | Super Admin; Admin Employee with **Email Logs** | Search and review sent/failed email activity. | Helps investigate registration, OTP, notification, and delivery issues. | Delivery issue is confirmed, retried through the proper process, or escalated. |
-| Super Admin Roles | Super Admin only | Add/edit a role, choose any combination of platform modules and Company department permissions, set Active/Inactive, and save. | Controls what Granvia Admin Employees can open. Inactivating a role blocks employees using it. | Role is saved and assigned employees receive the new permissions. |
-| Super Admin Employees | Super Admin only | Add/edit employee details, strong password, role, account status, and assigned Employers. Share the login link through WhatsApp if approved. | Creates an `admin_employee` login. Employer assignment limits Company department scope; module permissions stay separately enforced. | Employee signs in and sees only allowed modules. |
-| Company Staff Allocation | Super Admin only | Select Employer, Company, department, and an eligible Granvia employee whose role contains that department. Save or remove the assignment. | Grants scoped HR, Sales, Operations, or Accounts workspace access. “All Employers” is only a list filter, not a permission grant. | Active assignment appears and the employee can open that department. |
-| Employer Staff Roles | Super Admin | Create shared role definitions and permissions for Employer/Sub Admin staff. Activate/inactivate as needed. | Determines roles available in Employer and Sub Admin team screens. | Role is saved and available for assignment. |
+| Granvia Employee Roles | Super Admin; delegated employee with **Granvia Employee Access** within their permission ceiling | Add/edit a role, choose any combination of the available platform and assigned-company modules, set Active/Inactive, and save. | Controls what Granvia Admin Employees can open. A delegated manager cannot grant access broader than their own role. Inactivating a role blocks employees using it. | Role is saved and assigned employees receive the new permissions. |
+| Granvia Employees | Super Admin; delegated employee with **Granvia Employee Access** within their permission ceiling | Add/edit employee details, strong password, role, account status, and every company the employee may manage. Platform-only roles do not need a company assignment. | Creates an `admin_employee` login. Company access is explicit; a newly created company is not automatically added. | Employee signs in and sees only allowed modules and explicitly assigned companies. |
+| Granvia employee company assignment | Same as above | Edit **Granvia Employees** and select or remove the exact allowed companies. Saving replaces the previous explicit company list. | Role permission and company assignment are both required for company work. Removing either one revokes access on the next request. | The employee’s top selector contains only currently allowed companies. |
+| Employer Company Roles | Super Admin; authorised Granvia employee with **Employer Company Roles** | Create shared role definitions using any combination of the seven assigned-company modules. Activate/inactivate as needed. | Determines the company-work roles available in Employer **Manage Team**. | Role is saved and available for one-company employee assignment. |
 | Associate Type Master | Super Admin; Admin Employee with **Associate Types** | Add/edit a type and description; set Active/Inactive. Avoid deleting a type still used by profiles or jobs. | Active types appear during Associate registration, Admin creation, job requirements, and reports. | Type is available, inactive, or safely removed. |
 | City & State Master | Super Admin; Admin Employee with **City & State Master** | Add/edit State and City records and statuses. | Used by addresses, jurisdiction matching, filters, wage/LWF policies, and reporting. | Location is active and selectable, or inactive without damaging history. |
 | LWF Master | Super Admin only | Maintain verified State policy versions, contribution amounts, schedule, eligibility, establishment scope, legal reference, and effective dates. Keep unverified entries Draft. Close active versions instead of rewriting history. | Used in salary/payroll LWF resolution and liability records. Legacy STANDARD values are separate compatibility settings, not State law. | A legally verified version is Active for its dates, or Draft/Closed. |
-| Minimum Wage Management | Super Admin; Admin Employee with **Minimum Wage Compliance** | Import an official notification and rates for review; approve/reject/revoke it; map Granvia roles/skills; review India coverage, job compliance, and audit history. | Only approved, effective, mapped rules are used for compliance. Nothing becomes active just because it was imported. | Coverage and mapping are approved and compliant jobs can proceed. |
+| Minimum Wage Management | Super Admin; Admin Employee with **Minimum Wage** | Import an official notification and rates for review; approve/reject/revoke it; map Granvia roles/skills; review India coverage, job advisories, and audit history. | Only approved, effective, mapped rules are used for the advisory assessment. Nothing becomes active just because it was imported. | Coverage and mapping are reviewed; gaps remain visible for compliance follow-up without automatically blocking the job workflow. |
 | Admin Settings | Super Admin | View the current Settings screen only. | Current settings controls are demo/non-persistent. They must not be used as proof that a platform setting changed. | No production change is complete until a real persisted setting is implemented and verified. |
 
 ### Granvia Admin Employee permission rule
 
 An Admin Employee does not automatically become a Super Admin. Their role can combine permissions, but each permission keeps its own scope:
 
-- Platform modules such as Associates, Jobs, Attendance, or Reports open only when included in the role.
-- Company HR/Sales/Operations/Accounts applies only to assigned Employer/company scope.
-- Employee management, Super Admin role management, statutory master administration, and other unmapped Super Admin-only pages remain unavailable.
-- An inactive employee account or inactive role blocks access.
+- The 16 platform modules are **Dashboard**, **Manage Associates**, **Manage Employers**, **Manage Platform Jobs**, **Attendance**, **Hiring Workflow**, **Wallet & Payments**, **Reports**, **Email Logs**, **Granvia Employee Access**, **Employer Company Roles**, **Associate Types**, **City & State Master**, **LWF Master**, **Minimum Wage**, and **Settings**.
+- The 7 assigned-company modules are **Company Profile**, **Manage Jobs**, **Hired / Current Associates**, **Manage Sites**, **Attendance Verification**, **Billing Details**, and **Invoices / Receipts**.
+- A platform module opens only when the exact permission is included in the role. Unknown or unassigned Admin APIs fail closed.
+- An assigned-company module requires both the role permission and an explicit active company assignment.
+- **Granvia Employee Access** may delegate role/employee administration, but the delegated employee cannot grant, edit, assign, or remove access broader than their own role.
+- Employer-wide wallet and payment work requires the separate **Wallet & Payments** platform module because it can cover more than one company.
+- An inactive employee account, inactive role, inactive Employer, or inactive company blocks access.
 
-### Granvia Admin Employee — Company department workspace
+### Granvia Admin Employee — assigned-company workspace
 
 | Function / detail | Accessible by | How to use it | Where shown / impact | How it ends |
 |---|---|---|---|---|
-| My Company Departments | Admin Employee with at least one Company permission and an active Employer/company assignment | Open the assigned company and department. HR can process scoped applicants; Sales can review jobs/client information; Operations can maintain permitted site/contact details; Accounts can maintain permitted billing details. | Changes only the selected assigned company. Both the employee’s role permission and assignment must be valid. | Permitted change is saved, or access ends immediately when the assignment/permission is removed. |
-| Department assignment visibility | Same user | Review the company and department rows shown. Contact Super Admin if an expected company is missing. | Missing access normally means inactive account/role, missing department permission, missing Employer assignment, inactive company, or removed allocation. | Correct Super Admin assignment appears; no user should bypass the scope. |
+| Working Company selector | Admin Employee with at least one assigned-company module and an active company assignment | Use the single **Working Company** selector in the top header, confirm the company name, then open one of the allowed company menus. | Changes only the selected assigned company. The selection is remembered for the current browser session; no duplicate selector is shown inside the workspace. | Work is saved under the confirmed company, or another explicitly assigned company is selected. |
+| Assigned-company work | Same user | Use only the individually enabled menus: Company Profile, Jobs, Hired/Current Associates, Sites, Attendance Verification, Billing Details, or Invoices/Receipts. | Both the role permission and company assignment are checked by the server for each request. Business safeguards still apply; invoices are system-generated, attendance is decided rather than deleted, and financial/statutory history is retained. | Permitted work is completed, or access is refused when scope is missing. |
+| Assignment visibility | Same user | If an expected company or menu is missing, ask an authorised access manager to check employee status, role status, module permission, company assignment, Employer status, and company status. | Removing access automatically selects another allowed company or shows that no company is available. | Correct assignment appears; no user bypasses the scope. |
 
 ---
 
@@ -150,12 +163,12 @@ Before Aadhaar verification, the Employer can normally use Dashboard, Profile, A
 | Employer Dashboard | Active Employer | Review company/job/site/application/attendance/payment/wallet cards and recent items. Select a company from the top selector. | All counts are limited to the Employer account and selected company where applicable. | Employer opens the item requiring action. |
 | Profile | Employer | Update contact name, mobile, city/state/pincode, and save. Upload verification documents for the active company. | Changes Employer contact/profile and document review queue. | Save confirmation appears; documents move to review. |
 | Aadhaar Verification | Employer; Super Admin for manual declaration | Follow the Aadhaar screen if the provider is enabled. If disabled, wait for authorised Admin declaration. | Controls access to most Employer operations. | Status is Verified or Rejected; pending remains restricted. |
-| Manage Team | Employer | Add/edit Employer staff and Sub Admin accounts, choose only active Super-Admin-defined roles, set status, and save. | Gives staff access inside the Employer’s authorised scope. | Staff account is active with the correct role, or inactive/removed. |
+| Manage Team | Employer | In the **Staff** tab, add the employee’s name, email and mobile; choose an active Employer Company Role; assign exactly one company; enter a strong password or generate a temporary one; set Active and save. Edit the role/company/status later when needed. | The employee signs in at `/employer` and opens the protected Company Employee Workspace, not the Employer owner’s full portal. The company selector is locked to the one assigned company. | Staff account is active with the correct one-company scope, or Inactive/Remove immediately revokes sessions while retaining the staff history. |
 | Manage Companies | Verified Employer | Add company identity, registration type, GST/PAN where applicable, email, phone, website, State/City, addresses, and pincode. Switch active company, edit, activate/inactivate, or delete safely. | Company is the parent for sites, jobs, documents, reports, and statutory location. | Company is saved and selected; required verification/status rules are satisfied. |
 | Company Documents | Verified Employer with selected company | Upload PDF/JPG/PNG documents, edit the document record, or delete and replace it. | Super Admin/Sub Admin review queue and company verification readiness. | Each required document is Verified or replaced after Rejection. |
 | Manage Sites | Verified Employer with selected company | Add site name/type, State/City/pincode, contact, mobile, address, map location, shift details, notes, and geofence coordinates. Edit, activate/inactivate, or delete where safe. | Site location is used by jobs, distance search, attendance geofence, reports, and jurisdiction. | Site is Active and ready for a job, or inactive/removed. |
-| Post New Job | Verified Employer with company and site | Enter title, Associate type, openings, shift/duty details, experience, qualification, language, instructions, dates, salary/payment frequency, and salary structure. Resolve minimum wage and submit. | Creates a Pending Approval job. The Employer’s deposited wallet balance must meet the configured posting requirement; current UI warns below ₹10,000. | Job reaches Pending Approval; it is not visible to Associates yet. |
-| Salary Structure | Employer while creating/editing a job | Choose Daily, Weekly, or Monthly frequency and enter approved earnings/deductions. Review calculated gross/net and LWF/minimum-wage panels. | Saved on the job and later used in attendance or payroll. Client-side figures are rechecked by the server. | Structure saves without validation or compliance error. |
+| Post New Job | Verified Employer with company and site | Enter title, Associate type, openings, shift/duty details, experience, qualification, language, instructions, dates, salary/payment frequency, and salary structure. Review the minimum-wage advisory and submit. | Creates a Pending Approval job. The Employer’s deposited wallet balance must meet the configured posting requirement; current UI warns below ₹10,000. The wage assessment is recorded but does not block submission. | Job reaches Pending Approval; it is not visible to Associates yet. |
+| Salary Structure | Employer while creating/editing a job | Choose Daily, Weekly, or Monthly frequency and enter approved earnings/deductions. Review calculated gross/net and LWF/minimum-wage panels. | Saved on the job and later used in attendance or payroll. Client-side figures are rechecked by the server. A wage advisory may require compliance follow-up but does not reject the save. | Structure saves after normal salary validation; its wage advisory remains visible and recorded. |
 | Manage Jobs | Employer | Search/view job detail; edit allowed jobs; close/delete where permitted; re-initiate a corrected or recurring job. | Changes job content and may return it to approval. Closing stops new applications but retains history. | Job is Active, Filled, Completed, Closed, Rejected, or resubmitted. |
 | Hired / Current Associates | Employer | Select a job, review applications and profile/verification details, shortlist/reject/select, request interview, send proposal, review leave request, or release. | Updates the Associate’s application timeline and notifications. The current mobile-number button only shows a paid-feature notice; it does not complete a purchase or reveal workflow. | Associate is hired/joined, rejected/not hired, released, or remains in a clear pending stage. |
 | Available Associates | Employer | The current screen can be viewed for layout demonstration only. | **Demo data. Discovery API is not connected to this screen.** Do not contact, hire, or report using these sample rows. | No real business process ends here until the screen is connected to live data. |
@@ -286,20 +299,20 @@ Before Aadhaar verification, the Employer can normally use Dashboard, Profile, A
 **Where shown / impact:** Employer company selector, job posting, distance search, geofence, wage/LWF jurisdiction, reports.  
 **How it ends:** Active company and site are complete and usable.
 
-### Process D — Job creation, wage check, and publication
+### Process D — Job creation, wage advisory, and publication
 
 **Accessible by:** Employer or client-authorised Sales; Super Admin approver.  
 **How to use:**
 
 1. Select active company and site.
 2. Enter job requirements and salary frequency/structure.
-3. Resolve minimum wage for the site/date/role/skill.
+3. Run the minimum-wage advisory for the site/date/role/skill. Granvia stores the result even when the rule is missing, stale, conflicting, or non-compliant.
 4. Submit; status becomes Pending Approval.
-5. Super Admin reviews job, wallet condition, wage result, and supporting terms.
+5. Super Admin reviews the job, wallet condition, wage advisory, and supporting terms. The wage advisory does not automatically block approval; follow the client’s legal/compliance escalation process.
 6. Approve or reject with reason.
 
 **Where shown / impact:** Employer Jobs, Admin Jobs, Associate Job Search after approval.  
-**How it ends:** Active job is visible to eligible Associates, or Rejected job returns for correction.
+**How it ends:** Active job is visible to eligible Associates, or Rejected job returns for correction. Normal validation still requires a title, site, active Associate type, openings, valid dates, valid salary structure, authorised company/site ownership, and the required deposited wallet balance for creation.
 
 ### Process E — Application to joining
 
@@ -358,6 +371,21 @@ Before Aadhaar verification, the Employer can normally use Dashboard, Profile, A
 **How to use:** Confirm business/legal reason, archive/delete Employer, then verify login, delegated access, jobs, sites, companies, and wallet are disabled.  
 **Where shown / impact:** Employer disappears from active lists; Associate historic work remains in reports.  
 **How it ends:** No future Employer access; historical evidence retained.
+
+### Process L — Company employee access setup and removal
+
+**Accessible by:** Employer for its own one-company employee; Super Admin or an authorised Granvia access manager for Granvia employees.<br>
+**How to use:**
+
+1. For an Employer company employee, create/select an active Employer Company Role, then use **Manage Team > Staff** to assign the role and exactly one company.
+2. The employee signs in at `/employer`; confirm that the company is locked and only permitted company menus appear.
+3. For a Granvia employee, create/select a Granvia Employee Role containing the exact platform and assigned-company modules required.
+4. In **Granvia Employees**, select every allowed company explicitly. The employee signs in at `/admin` and uses the single top-header **Working Company** selector.
+5. Test one allowed action and confirm an unassigned company/module returns Forbidden.
+6. To revoke access, set the employee or role Inactive, remove the company/module, or archive/remove Employer staff. Confirm the current session is rejected.
+
+**Where shown / impact:** Employer **Manage Team**, **Employer Company Roles**, **Granvia Employee Roles**, **Granvia Employees**, top-header company selector, and delegated access audit history.<br>
+**How it ends:** The employee has only the approved role/company scope, or all access is revoked while the staff/audit history remains.
 
 ---
 
@@ -487,7 +515,8 @@ Before Aadhaar verification, the Employer can normally use Dashboard, Profile, A
 | Aadhaar | Controlled by feature flag/provider; manual fallback exists | Confirm production provider, consent, and compliance before enabling. |
 | SMS registration OTP | Provider and flags required; mock provider is forbidden in production | Complete PowerText/approved provider setup and live tests. |
 | E-sign | Provider, callback, templates, and production verification required | Sandbox signature must not be accepted as production proof. |
-| Minimum wage | Engine requires approved notifications, mappings, and deployed data | Compliance owner must load/approve authoritative rates and review coverage. |
+| Minimum wage | Engine requires approved notifications, mappings, and deployed data; the displayed result is advisory and does not block job save, activation, or approval | Compliance owner must load/approve authoritative rates, review coverage and advisories, and operate a separate legal escalation/approval policy. |
+| Company employee access | Source includes one-company Employer staff login and granular Granvia employee access, but production migration/deployment was not verified during implementation | Apply migration `20261113120000_company_employee_access`, rebuild/restart the backend, publish the frontend, and complete role-by-role browser acceptance before live use. |
 | LWF/payroll | Requires policy/migration/provider data and approved legal rules | Validate on staging and live database before statutory use. |
 | Uploaded files | Current backend may use local server storage | Back up/migrate to approved durable storage before scaling. |
 
@@ -551,9 +580,11 @@ The handover is complete only after the client checks each item in staging and t
 
 - [ ] One valid account for every required role can sign in and log out.
 - [ ] Wrong-role, inactive, blocked, deleted, and unassigned access is refused.
+- [ ] An Employer company employee can open only the one assigned company and only the modules in the Employer Company Role; Inactive/Remove revokes the current session and retains history.
+- [ ] A Granvia employee sees only assigned platform modules and explicit companies, uses only the top-header **Working Company** selector, and cannot grant permissions broader than their own.
 - [ ] Employer and Associate registration/verification work with live email/SMS settings.
 - [ ] Employer/company/site/job creation and Super Admin approval work.
-- [ ] Approved minimum-wage and LWF data are present for every operating State and date.
+- [ ] Approved minimum-wage and LWF data are present for every operating State/date, wage advisories and coverage gaps are reviewed, and the client’s compliance escalation process is signed off.
 - [ ] Associate application, interview, offer, acceptance, agreement, and joining work end to end.
 - [ ] Live and exception attendance work on actual mobile devices and site locations.
 - [ ] Daily settlement and full Weekly/Monthly payroll are reconciled with test wallets.
@@ -572,7 +603,7 @@ The handover is complete only after the client checks each item in staging and t
 Employer registers
   -> Admin verifies Employer/company
   -> Employer creates site and job
-  -> Wage check passes
+  -> Wage advisory is assessed, displayed, and stored
   -> Super Admin approves job
   -> Associate finds and applies
   -> Employer/Operations reviews and interviews

@@ -34,8 +34,9 @@ async function ownedRole(id: string, ownerUserId: string, active = false) {
   return role;
 }
 async function ownedEmployee(req: Request) {
-  const employee = await prisma.adminEmployee.findFirst({ where: { id: req.params.employee, ownerUserId: ownerId(req) }, include: { role: true } });
+  const employee = await prisma.adminEmployee.findFirst({ where: { id: req.params.employee, ownerUserId: ownerId(req) }, include: { role: true, user: true } });
   if (!employee) throw new HttpError(404, 'Employee not found.');
+  if (employee.user?.isReviewAccount) throw new HttpError(403, 'Protected review accounts cannot be modified through normal administration.');
   if (!withinPermissionCeiling(req, parseAdminPermissions(employee.role.permissions))) throw new HttpError(403, 'You cannot manage an employee with broader access than your own.');
   return employee;
 }
@@ -74,7 +75,7 @@ export async function deleteRole(req: Request, res: Response) {
 }
 export async function employees(req: Request, res: Response) {
   const rows = await prisma.adminEmployee.findMany({
-    where: { ownerUserId: ownerId(req) }, include: { role: true, companyAssignments: { select: { companyId: true } }, companyScopeAssignments: { select: { companyId: true } }, employerAssignments: { select: { employerUserId: true } }, user: { select: { fullName: true, email: true, mobile: true, accountStatus: true } } }, orderBy: { createdAt: 'desc' },
+    where: { ownerUserId: ownerId(req), user: { isReviewAccount: false } }, include: { role: true, companyAssignments: { select: { companyId: true } }, companyScopeAssignments: { select: { companyId: true } }, employerAssignments: { select: { employerUserId: true } }, user: { select: { fullName: true, email: true, mobile: true, accountStatus: true } } }, orderBy: { createdAt: 'desc' },
   });
   const inheritedEmployerIds = [...new Set(rows.flatMap(row => row.employerAssignments.map(item => item.employerUserId)))];
   const inheritedCompanies = inheritedEmployerIds.length ? await prisma.employerCompany.findMany({ where: { employerUserId: { in: inheritedEmployerIds }, accountStatus: 'active' }, select: { id: true, employerUserId: true } }) : [];

@@ -85,6 +85,7 @@ export async function index(req: Request, res: Response) {
   const guards = await prisma.user.findMany({
     where: {
       role: 'guard',
+      isReviewAccount: false,
       ...(accountStatus ? { accountStatus } : {}),
       ...(search
         ? {
@@ -154,6 +155,7 @@ export async function store(req: Request, res: Response) {
 export async function update(req: Request, res: Response) {
   const guard = await prisma.user.findUnique({ where: { id: req.params.guard } });
   if (!guard || guard.role !== 'guard') throw new HttpError(404, 'Not an associate account.');
+  if (guard.isReviewAccount) throw new HttpError(403, 'Protected review accounts cannot be modified through normal administration.');
 
   const data = guardSchema.partial().parse(req.body);
   await assertActiveCityState(data.city, data.state);
@@ -206,6 +208,7 @@ export async function update(req: Request, res: Response) {
 export async function resetPassword(req: Request, res: Response) {
   const guard = await prisma.user.findUnique({ where: { id: req.params.guard } });
   if (!guard || guard.role !== 'guard') throw new HttpError(404, 'Not an associate account.');
+  if (guard.isReviewAccount) throw new HttpError(403, 'Protected review accounts cannot be modified through normal administration.');
 
   const tempPassword = generateStrongPassword();
   await prisma.$transaction([
@@ -220,6 +223,7 @@ export async function resetPassword(req: Request, res: Response) {
 export async function destroy(req: Request, res: Response) {
   const guard = await prisma.user.findUnique({ where: { id: req.params.guard } });
   if (!guard || guard.role !== 'guard') throw new HttpError(404, 'Not an associate account.');
+  if (guard.isReviewAccount) throw new HttpError(403, 'Protected review accounts cannot be modified through normal administration.');
 
   const applications = await prisma.jobApplication.findMany({ where: { guardUserId: guard.id }, select: { id: true } });
   const applicationIds = applications.map((application) => application.id);

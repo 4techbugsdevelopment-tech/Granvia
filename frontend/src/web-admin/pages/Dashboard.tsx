@@ -14,6 +14,7 @@ import { canOpenAdminPage } from '../adminAccess';
 import { listAllJobsForAdmin } from '../../services/jobService';
 import { getAdminReportCounts, AdminReportCounts } from '../../services/reportService';
 import type { AdminPage } from '../Sidebar';
+import DashboardTransactions from '../../components/dashboard/DashboardTransactions';
 
 function AnimatedCounter({ target, prefix = '', suffix = '' }: { target: number; prefix?: string; suffix?: string }) {
   const [count, setCount] = useState(0);
@@ -294,6 +295,13 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
           )}
         </motion.div>
       </div>
+
+      <motion.div variants={itemVariants}>
+        <DashboardTransactions
+          role="admin"
+          onOpenUser={(type) => onNavigate(type === 'associate' ? 'guards' : 'employers')}
+        />
+      </motion.div>
 
       {/* Site / Guard map overview */}
       <motion.div

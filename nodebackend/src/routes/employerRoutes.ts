@@ -10,6 +10,7 @@ import { requireAadhaarApi } from '../middleware/aadhaarApi';
 import * as company from '../controllers/companyController';
 import * as site from '../controllers/siteController';
 import * as companyDoc from '../controllers/companyDocumentController';
+import * as guardDoc from '../controllers/guardDocumentController';
 import * as job from '../controllers/jobController';
 import * as application from '../controllers/applicationController';
 import * as attendance from '../controllers/attendanceController';
@@ -29,6 +30,8 @@ import * as report from '../controllers/reportController';
 import * as aadhaarManual from '../controllers/aadhaarManualController';
 import * as team from '../controllers/employerTeamController';
 import * as internalStaff from '../controllers/internalStaffController';
+import * as dashboardTransactions from '../controllers/dashboardTransactionController';
+import * as associateProfile from '../controllers/associateProfileController';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -40,6 +43,7 @@ router.use('/employer/reports/extended', createExtendedReportRouter(prisma, 'emp
 router.use('/employer/reports', createEmployerReportRouter(prisma));
 
 router.get('/employer/companies', asyncHandler(company.index));
+router.get('/employer/dashboard/transactions', asyncHandler(dashboardTransactions.index));
 router.post('/employer/companies', asyncHandler(company.store));
 router.patch('/employer/companies/:company', asyncHandler(company.update));
 router.delete('/employer/companies/:company', asyncHandler(company.destroy));
@@ -109,6 +113,8 @@ router.patch('/employer/subadmins/:subAdmin', asyncHandler(team.updateSubAdmin))
 router.delete('/employer/subadmins/:subAdmin', asyncHandler(team.destroySubAdmin));
 
 router.patch('/employer/associates/:guard/aadhaar', asyncHandler(aadhaarManual.employerDeclareAssociate));
+router.get('/employer/associates/:guard/profile', asyncHandler(associateProfile.show));
+router.post('/employer/guard-documents/:document/email', asyncHandler(guardDoc.emailDocument));
 
 router.get('/employer/attendance', asyncHandler(attendance.employerIndex));
 router.get('/employer/attendance/exception-requests', asyncHandler(attendance.employerExceptionRequests));

@@ -188,7 +188,8 @@ async function sendMailDetailed(
   subject: string,
   html: string,
   ccOrAudit?: string[] | EmailAuditContext,
-  audit?: EmailAuditContext
+  audit?: EmailAuditContext,
+  attachments?: Array<{ filename: string; path: string; contentType?: string }>,
 ): Promise<MailSendReport> {
   const cc = Array.isArray(ccOrAudit) ? ccOrAudit : undefined;
   const resolvedAudit: EmailAuditContext = Array.isArray(ccOrAudit)
@@ -217,6 +218,7 @@ async function sendMailDetailed(
       ...(cc?.length ? { cc } : {}),
       subject,
       html,
+      ...(attachments?.length ? { attachments } : {}),
     });
 
     const report: MailSendReport = {
@@ -436,5 +438,39 @@ export function sendSmtpTestEmail(to: string, audit?: EmailAuditContext): Promis
        <p><strong>Time:</strong> ${new Date().toISOString()}</p>`
     ),
     audit
+  );
+}
+
+/** Sends one authorized private document as an attachment. In local/test mock
+ * mode no network delivery occurs, but the same auditable result is recorded. */
+export async function sendDocumentEmail(
+  to: string,
+  documentName: string,
+  absolutePath: string,
+  mimeType: string | null,
+  audit: EmailAuditContext,
+): Promise<MailSendReport> {
+  const subject = `Granvia document: ${documentName}`;
+  const mock = /^(1|true|yes|on)$/i.test(process.env.MAIL_MOCK ?? '') || process.env.NODE_ENV === 'test';
+  if (mock) {
+    const report: MailSendReport = {
+      configured: true,
+      to,
+      subject,
+      messageId: `mock-${Date.now()}`,
+      response: 'Accepted by local mock transport; no external email was sent.',
+      accepted: [to],
+      provider: { host: 'local-mock', port: 0, secure: false, fromEmail: 'no-reply@granvia.local', fromName: 'Granvia' },
+    };
+    await recordEmailLog(audit, to, subject, report);
+    return report;
+  }
+  return sendMailDetailed(
+    to,
+    subject,
+    wrap('Document shared with you', '<p>An authorized Granvia user shared the attached document with you.</p><p>Please keep it secure and do not forward it without permission.</p>'),
+    audit,
+    undefined,
+    [{ filename: documentName, path: absolutePath, ...(mimeType ? { contentType: mimeType } : {}) }],
   );
 }

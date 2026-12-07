@@ -32,6 +32,9 @@ model User {
   rememberToken   String?   @map("remember_token") @db.NVarChar(100)
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+  isReviewAccount Boolean   @default(false) @map("is_review_account")
+  reviewDataScope String?   @map("review_data_scope") @db.NVarChar(50)
+  reviewRevokedAt DateTime? @map("review_revoked_at")
 
   employerProfile                 EmployerProfile?
   guardProfile                    GuardProfile?
@@ -52,9 +55,28 @@ model User {
   payrollPayments                 PayrollPayment[]            @relation("PayrollPaymentEmployer")
   lwfLiabilities                  LwfLiability[]              @relation("LwfLiabilityEmployer")
   lwfRemittances                  LwfRemittance[]             @relation("LwfRemittanceEmployer")
+  reviewAccountAudits             ReviewAccountAudit[]
 
   @@index([role])
+  @@index([isReviewAccount, role])
   @@map("users")
+}
+
+model ReviewAccountAudit {
+  id            String   @id @default(uuid()) @db.NVarChar(36)
+  userId        String   @map("user_id") @db.NVarChar(36)
+  action        String   @db.NVarChar(80)
+  method        String?  @db.NVarChar(10)
+  requestPath   String?  @map("request_path") @db.NVarChar(500)
+  statusCode    Int?     @map("status_code")
+  ipAddress     String?  @map("ip_address") @db.NVarChar(100)
+  details       String?  @db.NVarChar(Max)
+  createdAt     DateTime @default(now()) @map("created_at")
+  user          User     @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+  @@map("review_account_audits")
 }
 
 model AdminEmployeeRole {

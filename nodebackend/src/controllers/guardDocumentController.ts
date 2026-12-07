@@ -6,6 +6,9 @@ import { snakeKeys } from '../utils/serialize';
 import { storeFile, urlFor, IncomingFile } from '../utils/fileStorage';
 import { validateUploadFile } from '../utils/validation';
 import { requestBaseUrl } from '../utils/requestBaseUrl';
+import fs from 'fs';
+import { absolutePathFor } from '../utils/fileStorage';
+import { sendDocumentEmail } from '../services/mailService';
 
 // Port of the guard-facing methods of App\Http\Controllers\GuardDocumentController.
 
@@ -117,4 +120,38 @@ export async function adminUpdateStatus(req: Request, res: Response) {
   }
 
   return res.json(withUrl(updated as unknown as Record<string, unknown>, requestBaseUrl(req)));
+}
+
+async function assertGuardDocumentAccess(req: Request, guardUserId: string) {
+  if (req.user!.role === 'super_admin' || req.user!.role === 'admin_employee') return;
+  if (req.user!.role !== 'employer') throw new HttpError(403, 'Forbidden.');
+  const related = await prisma.jobApplication.findFirst({ where: { guardUserId, employerUserId: req.user!.id }, select: { id: true } });
+  if (!related) throw new HttpError(403, 'This Associate is not connected to your organization.');
+}
+
+/** POST /admin|employer/guard-documents/:document/email */
+export async function emailDocument(req: Request, res: Response) {
+  const { recipient_email } = z.object({ recipient_email: z.string().trim().email().max(255) }).parse(req.body);
+  const document = await prisma.guardDocument.findUnique({ where: { id: req.params.document } });
+  if (!document) throw new HttpError(404, 'Document not found.');
+  await assertGuardDocumentAccess(req, document.guardUserId);
+  const absolutePath = absolutePathFor(document.filePath);
+  if (!fs.existsSync(absolutePath)) throw new HttpError(404, 'The stored document file is missing.');
+  const report = await sendDocumentEmail(
+    recipient_email.toLowerCase(),
+    document.fileName,
+    absolutePath,
+    document.mimeType,
+    {
+      kind: 'guard_document_shared',
+      sourceUrl: req.get('referer') || undefined,
+      requestUrl: `${req.protocol}://${req.get('host')}${req.originalUrl}`,
+      origin: req.get('origin') || undefined,
+      referer: req.get('referer') || undefined,
+      environment: process.env.NODE_ENV ?? 'unknown',
+      details: { document_id: document.id, guard_user_id: document.guardUserId, actor_user_id: req.user!.id, actor_role: req.user!.role },
+    },
+  );
+  if (report.error) throw new HttpError(report.configured ? 502 : 503, report.error);
+  return res.json({ message: report.provider?.host === 'local-mock' ? 'Document accepted by the local mock email service.' : 'Document emailed successfully.', message_id: report.messageId });
 }

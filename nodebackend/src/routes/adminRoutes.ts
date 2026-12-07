@@ -27,6 +27,8 @@ import * as attendance from '../controllers/attendanceController';
 import * as salary from '../controllers/salaryStructureController';
 import * as lwf from '../controllers/lwfController';
 import * as minimumWage from '../controllers/minimumWageController';
+import * as dashboardTransactions from '../controllers/dashboardTransactionController';
+import * as associateProfile from '../controllers/associateProfileController';
 
 const router = Router();
 const brandUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -46,6 +48,7 @@ router.use('/admin/reports/extended', createExtendedReportRouter(prisma, 'super_
 router.use('/admin/reports', createAdminReportRouter(prisma));
 
 router.get('/admin/guards', asyncHandler(adminGuard.index));
+router.get('/admin/guards/:guard/profile', asyncHandler(associateProfile.show));
 router.post('/admin/guards', asyncHandler(adminGuard.store));
 router.patch('/admin/guards/:guard', asyncHandler(adminGuard.update));
 router.post('/admin/guards/:guard/password-reset', asyncHandler(adminGuard.resetPassword));
@@ -53,11 +56,13 @@ router.delete('/admin/guards/:guard', asyncHandler(adminGuard.destroy));
 router.patch('/admin/guards/:guard/aadhaar', asyncHandler(aadhaarManual.adminDeclareGuard));
 router.get('/admin/guards/:guard/documents', asyncHandler(guardDoc.adminIndex));
 router.patch('/admin/guard-documents/:document', asyncHandler(guardDoc.adminUpdateStatus));
+router.post('/admin/guard-documents/:document/email', asyncHandler(guardDoc.emailDocument));
 router.get('/admin/guards/:guard/agreement', asyncHandler(associateAgreement.show));
 router.get('/admin/guards/:guard/agreement/:agreement/download', asyncHandler(associateAgreement.download));
 router.post('/admin/guards/:guard/agreement/:agreement/supersede', asyncHandler(associateAgreement.supersede));
 
 router.get('/admin/reports/counts', asyncHandler(report.adminCounts));
+router.get('/admin/dashboard/transactions', asyncHandler(dashboardTransactions.index));
 router.get('/admin/reports/analytics', asyncHandler(adminReport.analytics));
 router.get('/admin/attendance', asyncHandler(adminReport.attendance));
 router.patch('/admin/attendance/:record/status', asyncHandler(attendance.adminUpdateStatus));

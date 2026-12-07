@@ -542,7 +542,7 @@ export default function JobApprovals() {
               {editingJob && <button onClick={() => setFormOpen(false)} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"><X size={18} /></button>}
             </div>
             {formError && <div className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{formError}</div>}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <label className="sm:col-span-2">
                 <span className="form-label">Employer Company *</span>
                 <select value={jobForm.company_id} disabled={Boolean(editingJob?.employer_companies?.id)} onChange={event => { const companyId = event.target.value; setJobForm(current => ({ ...current, company_id: companyId, site_id: sites.find(site => site.companyId === companyId)?.id ?? '' })); }} className="form-input">
@@ -578,7 +578,7 @@ export default function JobApprovals() {
                   <option value="pending_approval">Pending Approval</option><option value="active">Active</option><option value="draft">Draft</option><option value="closed">Closed</option>
                 </select>
               </label>
-              <label className="sm:col-span-2"><span className="form-label">Description</span><textarea value={jobForm.description} onChange={event => setJobForm(current => ({ ...current, description: event.target.value }))} className="form-input min-h-24" /></label>
+              <label className="sm:col-span-2 xl:col-span-4"><span className="form-label">Description</span><textarea value={jobForm.description} onChange={event => setJobForm(current => ({ ...current, description: event.target.value }))} className="form-input min-h-24" /></label>
             </div>
             <div className="mt-6">
               <SalaryStructurePanel value={salaryStructure} legacySalary={editingJob?.salary_amount} paymentFrequency={salaryPaymentFrequency(jobForm.payment_type)} onChange={value => { if (!salaryStructure && !['Monthly', 'Weekly', 'Daily'].includes(jobForm.payment_type)) setJobForm(current => ({ ...current, payment_type: 'Monthly' })); setSalaryStructure(value); }} scope="admin" employerId={companies.find(company => company.id === jobForm.company_id)?.employerId} policyContext={{ state: sites.find(site => site.id === jobForm.site_id)?.state, effective_date: jobForm.start_date || undefined, establishment_type: companies.find(company => company.id === jobForm.company_id)?.businessType, employee_category: jobForm.guard_type || undefined }} />

@@ -344,6 +344,10 @@ export async function login(req: Request, res: Response) {
     throw new HttpError(403, `Your account is ${user.accountStatus}. Contact support.`);
   }
 
+  if (user.isReviewAccount && (process.env.REVIEW_ACCOUNTS_ENABLED !== 'true' || process.env.REVIEW_DATA_MODE !== 'isolated' || user.reviewRevokedAt)) {
+    throw new HttpError(403, 'This review account is currently unavailable.');
+  }
+
   if (env.enforceEmailVerification && !user.emailVerifiedAt) {
     // Do not reissue here (would invalidate the code already sent at signup and
     // is abusable). The client redirects to the verify screen and can resend.
@@ -356,7 +360,7 @@ export async function login(req: Request, res: Response) {
   const sessionUser = await adminEmployeeSession(user);
 
   // Second factor: issue a login OTP and defer the token until it is verified.
-  if (env.loginOtpEnabled) {
+  if (env.loginOtpEnabled && !user.isReviewAccount) {
     const otp = await issueOtp({
       email: user.email,
       purpose: 'login_2fa',
@@ -394,6 +398,7 @@ export async function loginVerifyOtp(req: Request, res: Response) {
   if (user.accountStatus === 'blocked' || user.accountStatus === 'inactive' || user.accountStatus === 'deleted') {
     throw new HttpError(403, `Your account is ${user.accountStatus}. Contact support.`);
   }
+  if (user.isReviewAccount) throw new HttpError(403, 'Review accounts use direct credential login and cannot use the normal OTP flow.');
 
   const sessionUser = await adminEmployeeSession(user);
   const token = await issueToken(user.id);

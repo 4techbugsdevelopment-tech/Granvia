@@ -93,6 +93,7 @@ export function adminEmployeeModules(path: string, method: string): GranviaEmplo
   if (resource === 'jobs' && method === 'GET' && /^\/jobs\/?$/.test(normalizedPath)) return ['platform.jobs', 'platform.dashboard'];
   if (/^\/employers\/[^/]+\/wallet-credit\/?$/.test(normalizedPath)) return ['platform.wallet'];
   const modules: Record<string, GranviaEmployeePermission> = {
+    dashboard: 'platform.wallet',
     guards: 'platform.associates', 'guard-documents': 'platform.associates',
     employers: 'platform.employers', 'company-documents': 'platform.employers',
     jobs: 'platform.jobs', 'minimum-wages': 'platform.minimum_wages', attendance: 'platform.attendance',

@@ -11,6 +11,8 @@ import { getErrorMessage } from '../../services/apiErrors';
 import { AssociateTypeOption, listActiveAssociateTypes } from '../../services/associateTypeService';
 import { FeedbackBanner } from './_adminUi';
 import { previewUrl } from '../../lib/fileUrls';
+import { emailAssociateDocument, getAssociateProfile, type AssociateProfile } from '../../services/associateProfileService';
+import { formatGC } from '../../components/currency/CurrencyAmount';
 
 interface GuardListProps {
   onAddGuard: () => void;
@@ -32,6 +34,10 @@ export default function GuardList({ onAddGuard }: GuardListProps) {
   const [editDraft, setEditDraft] = useState({ fullName: '', email: '', mobile: '', profileType: '', city: '', state: '', address: '', dailyRate: '', hourlyRate: '' });
   const [associateTypes, setAssociateTypes] = useState<AssociateTypeOption[]>([]);
   const [notice, setNotice] = useState('');
+  const [profileDetails, setProfileDetails] = useState<AssociateProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileDates, setProfileDates] = useState({ date_from: '', date_to: '' });
+  const [emailingDocument, setEmailingDocument] = useState<string | null>(null);
 
   useEffect(() => {
     listGuards()
@@ -49,6 +55,32 @@ export default function GuardList({ onAddGuard }: GuardListProps) {
       .catch(() => setDocs([]))
       .finally(() => setDocsLoading(false));
   }, [selectedGuard]);
+
+  const loadProfileDetails = (guardId: string, dates = profileDates) => {
+    setProfileLoading(true);
+    getAssociateProfile('admin', guardId, Object.fromEntries(Object.entries(dates).filter(([, value]) => value)))
+      .then(setProfileDetails)
+      .catch(() => setProfileDetails(null))
+      .finally(() => setProfileLoading(false));
+  };
+
+  useEffect(() => {
+    if (!selectedGuard) { setProfileDetails(null); setProfileDates({ date_from: '', date_to: '' }); return; }
+    loadProfileDetails(selectedGuard.id, { date_from: '', date_to: '' });
+  }, [selectedGuard?.id]);
+
+  const shareDocument = async (documentId: string, label: string) => {
+    const recipient = window.prompt(`Email ${label} to:`, selectedGuard?.email || '');
+    if (!recipient) return;
+    if (!window.confirm(`Send ${label} to ${recipient}?`)) return;
+    setEmailingDocument(documentId); setError(null); setNotice('');
+    try {
+      const result = await emailAssociateDocument('admin', documentId, recipient.trim());
+      setNotice(result.message);
+    } catch (cause) {
+      setError(getErrorMessage(cause, 'Unable to email the document.'));
+    } finally { setEmailingDocument(null); }
+  };
 
   useEffect(() => {
     if (!selectedGuard) { setAgreement(null); return; }
@@ -516,8 +548,8 @@ export default function GuardList({ onAddGuard }: GuardListProps) {
                   { label: 'Associate Type', value: selectedGuard.profileTypeLabel },
                   { label: 'Date of Birth', value: selectedGuard.dob },
                   { label: 'Experience', value: selectedGuard.experience },
-                  { label: 'Daily Rate', value: selectedGuard.dailyRate ? `Rs ${selectedGuard.dailyRate}` : 'Not set' },
-                  { label: 'Hourly Rate', value: selectedGuard.hourlyRate ? `Rs ${selectedGuard.hourlyRate}` : 'Not set' },
+                  { label: 'Daily Rate', value: selectedGuard.dailyRate ? formatGC(selectedGuard.dailyRate) : 'Not set' },
+                  { label: 'Hourly Rate', value: selectedGuard.hourlyRate ? formatGC(selectedGuard.hourlyRate) : 'Not set' },
                   { label: 'City', value: selectedGuard.city },
                   { label: 'State', value: selectedGuard.state },
                   { label: 'Address', value: selectedGuard.address },
@@ -550,6 +582,34 @@ export default function GuardList({ onAddGuard }: GuardListProps) {
                     ))}
                   </div>
                 </div>
+              </div>
+
+              <div className="border-t border-gray-100 px-6 py-4">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div><div className="text-xs font-medium uppercase tracking-wide text-gray-400">Employment & attendance</div><p className="mt-1 text-xs text-gray-500">Application, hiring and recorded attendance history</p></div>
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label className="text-xs text-gray-500">From<input aria-label="Attendance from date" type="date" value={profileDates.date_from} onChange={event => setProfileDates(current => ({ ...current, date_from: event.target.value }))} className="form-input mt-1" /></label>
+                    <label className="text-xs text-gray-500">To<input aria-label="Attendance to date" type="date" value={profileDates.date_to} onChange={event => setProfileDates(current => ({ ...current, date_to: event.target.value }))} className="form-input mt-1" /></label>
+                    <button type="button" disabled={profileLoading} onClick={() => loadProfileDetails(selectedGuard.id)} className="rounded-xl bg-slate-100 px-3 py-2.5 text-xs font-semibold text-slate-700 disabled:opacity-50">Apply</button>
+                  </div>
+                </div>
+                {profileLoading ? <p className="py-5 text-sm text-gray-400">Loading profile history…</p> : profileDetails ? <>
+                  <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-5">
+                    {[
+                      ['Employment', profileDetails.employment.status.split('_').join(' ')],
+                      ['Attendance days', profileDetails.attendance.summary.total_attendance_days],
+                      ['Present days', profileDetails.attendance.summary.present_days],
+                      ['Absent days', profileDetails.attendance.summary.absent_days ?? 'Unavailable'],
+                      ['Working hours', profileDetails.attendance.summary.total_working_hours],
+                    ].map(([label, value]) => <div key={String(label)} className="rounded-xl bg-slate-50 p-3"><div className="text-[10px] font-semibold uppercase text-slate-400">{label}</div><div className="mt-1 text-sm font-bold capitalize text-slate-800">{value}</div></div>)}
+                  </div>
+                  {profileDetails.attendance.summary.absent_days_note && <p className="mt-2 text-xs text-amber-700">{profileDetails.attendance.summary.absent_days_note}</p>}
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full min-w-[680px] text-left text-xs"><thead><tr className="border-b bg-slate-50 text-slate-500"><th className="px-3 py-2">Date</th><th className="px-3 py-2">Company / Job</th><th className="px-3 py-2">Site</th><th className="px-3 py-2">Check-in</th><th className="px-3 py-2">Check-out</th><th className="px-3 py-2">Hours</th><th className="px-3 py-2">Status</th></tr></thead><tbody>{profileDetails.attendance.records.slice(0, 100).map(record => <tr key={record.id} className="border-b"><td className="px-3 py-2">{new Date(record.attendance_date).toLocaleDateString('en-IN')}</td><td className="px-3 py-2"><b>{record.job?.company?.company_name || '--'}</b><div className="text-slate-400">{record.job?.title || '--'}</div></td><td className="px-3 py-2">{record.job?.site?.site_name || '--'}</td><td className="px-3 py-2">{record.in_time ? new Date(record.in_time).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '--'}</td><td className="px-3 py-2">{record.out_time ? new Date(record.out_time).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '--'}</td><td className="px-3 py-2">{record.total_hours ?? '--'}</td><td className="px-3 py-2 capitalize">{String(record.status).split('_').join(' ')}</td></tr>)}</tbody></table>
+                    {profileDetails.attendance.records.length === 0 && <p className="py-5 text-center text-sm text-slate-400">No attendance records in this period.</p>}
+                  </div>
+                  <div className="mt-4"><div className="mb-2 text-xs font-semibold uppercase text-slate-400">Hiring history</div><div className="space-y-2">{profileDetails.employment.applications.map(application => <div key={application.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3 text-xs"><div><b>{application.job?.company?.company_name || 'Company unavailable'}</b> · {application.job?.title || 'Job unavailable'}<div className="text-slate-400">{application.job?.site?.site_name || 'Site unavailable'} · Applied {new Date(application.applied_at).toLocaleDateString('en-IN')}</div></div><span className="rounded-full bg-white px-2 py-1 font-semibold capitalize">{String(application.status).split('_').join(' ')}</span></div>)}{profileDetails.employment.applications.length === 0 && <p className="text-sm text-slate-400">No applications recorded.</p>}</div></div>
+                </> : <p className="py-5 text-sm text-red-600">Profile history could not be loaded.</p>}
               </div>
 
               {/* Overall profile verification */}
@@ -619,6 +679,7 @@ export default function GuardList({ onAddGuard }: GuardListProps) {
                             background: doc.status === 'verified' ? '#dcfce7' : doc.status === 'rejected' ? '#fee2e2' : '#fef9c3',
                             color: doc.status === 'verified' ? '#166534' : doc.status === 'rejected' ? '#7c2d12' : '#854d0e',
                           }}>{doc.status}</span>
+                          <button disabled={emailingDocument === doc.id} onClick={() => void shareDocument(doc.id, GUARD_DOCUMENT_LABELS[doc.document_type as GuardDocumentType] ?? doc.document_type)} className="text-xs px-2 py-1 rounded-lg font-semibold bg-blue-50 text-blue-700 disabled:opacity-50">{emailingDocument === doc.id ? 'Sending…' : 'Email'}</button>
                           {doc.status !== 'verified' && (
                             <button onClick={() => reviewDoc(doc.id, 'verified')} className="text-xs px-2 py-1 rounded-lg font-semibold" style={{ background: '#dcfce7', color: '#166534' }}>Verify</button>
                           )}

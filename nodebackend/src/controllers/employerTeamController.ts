@@ -73,7 +73,7 @@ async function assignedEmployerCompany(employerUserId: string, companyId: string
 /** GET /employer/staff */
 export async function listStaff(req: Request, res: Response) {
   const rows = await prisma.staffMember.findMany({
-    where: { subAdminUserId: req.user!.id },
+    where: { subAdminUserId: req.user!.id, OR: [{ userId: null }, { user: { isReviewAccount: false } }] },
     include: { roleMaster: true, company: true, user: { select: { accountStatus: true } } },
     orderBy: { createdAt: 'desc' },
   });
@@ -106,9 +106,10 @@ export async function storeStaff(req: Request, res: Response) {
 
 /** PATCH /employer/staff/:staff */
 export async function updateStaff(req: Request, res: Response) {
-  const member = await prisma.staffMember.findUnique({ where: { id: req.params.staff } });
+  const member = await prisma.staffMember.findUnique({ where: { id: req.params.staff }, include: { user: { select: { isReviewAccount: true } } } });
   if (!member) throw new HttpError(404, 'Not found.');
   if (member.subAdminUserId !== req.user!.id) throw new HttpError(403, 'Forbidden.');
+  if (member.user?.isReviewAccount) throw new HttpError(403, 'Protected review accounts cannot be modified through normal administration.');
 
   const data = staffSchema.partial().parse(req.body);
   const role = data.role_id || data.role ? await activeRole(data.role_id ?? null, data.role ?? null) : null;
@@ -153,9 +154,10 @@ export async function updateStaff(req: Request, res: Response) {
 
 /** DELETE /employer/staff/:staff */
 export async function destroyStaff(req: Request, res: Response) {
-  const member = await prisma.staffMember.findUnique({ where: { id: req.params.staff } });
+  const member = await prisma.staffMember.findUnique({ where: { id: req.params.staff }, include: { user: { select: { isReviewAccount: true } } } });
   if (!member) throw new HttpError(404, 'Not found.');
   if (member.subAdminUserId !== req.user!.id) throw new HttpError(403, 'Forbidden.');
+  if (member.user?.isReviewAccount) throw new HttpError(403, 'Protected review accounts cannot be modified through normal administration.');
   await prisma.$transaction(async tx => {
     await tx.staffMember.update({ where: { id: member.id }, data: { status: 'Inactive' } });
     if (member.userId) {

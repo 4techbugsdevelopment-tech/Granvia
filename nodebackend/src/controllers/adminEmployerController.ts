@@ -84,7 +84,7 @@ function brandImage(req: Request) {
 export async function index(req: Request, res: Response) {
   const baseUrl = requestBaseUrl(req);
   const employers = await prisma.user.findMany({
-    where: { role: 'employer', accountStatus: { not: 'deleted' } },
+    where: { role: 'employer', accountStatus: { not: 'deleted' }, isReviewAccount: false },
     include: { employerProfile: true, employerWallet: true },
     orderBy: { createdAt: 'desc' },
   });
@@ -189,6 +189,7 @@ export async function store(req: Request, res: Response) {
 export async function update(req: Request, res: Response) {
   const employer = await prisma.user.findUnique({ where: { id: req.params.employer }, include: { employerProfile: true } });
   if (!employer || employer.role !== 'employer') throw new HttpError(404, 'Not an employer account.');
+  if (employer.isReviewAccount) throw new HttpError(403, 'Protected review accounts cannot be modified through normal administration.');
 
   const data = normalizeCodes(employerSchema.partial().parse(req.body));
   await assertActiveCityState(data.city, data.state);
@@ -256,6 +257,7 @@ export async function uploadCompanyLogo(req: Request, res: Response) {
 export async function resetPassword(req: Request, res: Response) {
   const employer = await prisma.user.findUnique({ where: { id: req.params.employer } });
   if (!employer || employer.role !== 'employer') throw new HttpError(404, 'Not an employer account.');
+  if (employer.isReviewAccount) throw new HttpError(403, 'Protected review accounts cannot be modified through normal administration.');
 
   const tempPassword = generateStrongPassword();
   await prisma.$transaction([
@@ -270,6 +272,7 @@ export async function resetPassword(req: Request, res: Response) {
 export async function destroy(req: Request, res: Response) {
   const employer = await prisma.user.findUnique({ where: { id: req.params.employer } });
   if (!employer || employer.role !== 'employer' || employer.accountStatus === 'deleted') throw new HttpError(404, 'Not an employer account.');
+  if (employer.isReviewAccount) throw new HttpError(403, 'Protected review accounts cannot be modified through normal administration.');
 
   const [companies, subAdmins] = await Promise.all([
     prisma.employerCompany.findMany({ where: { employerUserId: employer.id }, select: { id: true } }),

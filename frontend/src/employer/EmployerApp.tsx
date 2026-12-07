@@ -48,6 +48,8 @@ import { addError, moneyError } from '../lib/formValidation';
 import { companyLogoUrl, employerLogoUrl, previewUrl } from '../lib/fileUrls';
 import SalaryStructurePanel, { validateSalaryDraft, type SalaryPaymentFrequency } from '../components/salary/SalaryStructurePanel';
 import MinimumWagePanel from '../components/salary/MinimumWagePanel';
+import DashboardTransactions from '../components/dashboard/DashboardTransactions';
+import { formatGC } from '../components/currency/CurrencyAmount';
 import { createDefaultSalaryStructure, salaryDraftFromRecord, type SalaryStructureDraft } from '../services/salaryStructureService';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -604,10 +606,11 @@ function EmployerDashboard({ employer, company, companies, onNavigate }: { emplo
         <MetricCard label="Selected Associates" value={selectedApps.length}  icon={<UserCheck size={20} />}      color="#0f766e" onClick={() => onNavigate('applicants')} />
         <MetricCard label="Pending Attendance"  value={pendingAttendance.length} icon={<CalendarCheck size={20} />} color="#854d0e" onClick={() => onNavigate('attendance')} />
         <MetricCard label="Pending Payments"    value={pendingPayments.length}   icon={<CreditCard size={20} />}    color="#7c2d12" onClick={() => onNavigate('payments')} />
-        <MetricCard label="Wallet Balance"      value={`Rs ${wallet?.balance ?? 0}`} icon={<Wallet size={20} />} color="#065f46" onClick={() => onNavigate('wallet')} />
-        <MetricCard label="Deposited Balance"   value={`Rs ${wallet?.deposit_balance ?? 0}`} icon={<Wallet size={20} />} color="#0f766e" onClick={() => onNavigate('wallet')} />
+        <MetricCard label="Wallet Balance"      value={formatGC(wallet?.balance ?? 0)} icon={<Wallet size={20} />} color="#065f46" onClick={() => onNavigate('wallet')} />
+        <MetricCard label="Deposited Balance"   value={formatGC(wallet?.deposit_balance ?? 0)} icon={<Wallet size={20} />} color="#0f766e" onClick={() => onNavigate('wallet')} />
         <MetricCard label="Closed Jobs"         value={jobs.filter(j => j.status === 'closed').length} icon={<XCircle size={20} />} color="#7c2d12" onClick={() => onNavigate('jobs')} />
       </div>
+      <DashboardTransactions role="employer" onOpenUser={(type) => onNavigate(type === 'associate' ? 'applicants' : 'profile')} />
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <Card className="p-5">
           <h3 className="font-bold text-gray-900 mb-4">Recent Applications</h3>
@@ -1705,7 +1708,7 @@ function SitesPage({ employer, company, onChanged }: { employer: EmployerInfo; c
             <div className="px-6 pt-4 pb-8">
               <h3 className="font-bold text-gray-900 text-lg mb-4">Edit Site</h3>
               {editError && <ValidationBanner message={editError} />}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <Input label="Site Name"      value={editForm.site_name}       error={editErrors.site_name} onChange={v => setEditForm(f => ({ ...f, site_name: v }))} />
                 <Sel   label="Site Type"      value={editForm.site_type}       options={['Office','Mall','Warehouse','Factory','Society','Event','Hospital','School']} onChange={v => setEditForm(f => ({ ...f, site_type: v }))} />
                 <div className="md:col-span-2">
