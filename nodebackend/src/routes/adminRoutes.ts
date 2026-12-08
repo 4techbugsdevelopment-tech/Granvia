@@ -70,6 +70,7 @@ router.get('/admin/settings/attendance-location/audits', asyncHandler(attendance
 router.get('/admin/reports/analytics', asyncHandler(adminReport.analytics));
 router.get('/admin/attendance', asyncHandler(adminReport.attendance));
 router.patch('/admin/attendance/:record/status', asyncHandler(attendance.adminUpdateStatus));
+router.get('/admin/hiring/options', asyncHandler(adminReport.hiringOptions));
 router.get('/admin/hiring', asyncHandler(adminReport.hiring));
 router.get('/admin/email-logs', asyncHandler(emailLog.index));
 router.get('/admin/wallets', asyncHandler(wallet.adminIndex));

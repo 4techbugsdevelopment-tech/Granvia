@@ -33,4 +33,5 @@ test('location migration is additive and does not rewrite historical attendance'
   const migration = read('nodebackend/prisma/migrations/20261208120000_attendance_location_reliability/migration.sql');
   assert.doesNotMatch(migration, /DROP\s+TABLE|TRUNCATE|DELETE\s+FROM/i);
   assert.match(migration, /check_in_accuracy_meters/); assert.match(migration, /attendance_location_settings/);
+  assert.match(migration, /EXEC\(N'CREATE UNIQUE INDEX \[attendance_records_attendance_exception_id_key\]/i);
 });

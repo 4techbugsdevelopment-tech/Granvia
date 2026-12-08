@@ -64,7 +64,10 @@ IF COL_LENGTH('attendance_records', 'check_out_radius_meters') IS NULL ALTER TAB
 IF COL_LENGTH('attendance_records', 'location_policy_version') IS NULL ALTER TABLE [attendance_records] ADD [location_policy_version] INT NULL;
 IF COL_LENGTH('attendance_records', 'attendance_exception_id') IS NULL ALTER TABLE [attendance_records] ADD [attendance_exception_id] NVARCHAR(36) NULL;
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'attendance_records_attendance_exception_id_key' AND object_id = OBJECT_ID('attendance_records'))
-  CREATE UNIQUE INDEX [attendance_records_attendance_exception_id_key] ON [attendance_records]([attendance_exception_id]) WHERE [attendance_exception_id] IS NOT NULL;
+  -- Defer column binding until the conditional ALTER TABLE above completes.
+  -- Static CREATE INDEX fails with SQL Server error 207 when this column did
+  -- not exist before the batch started.
+  EXEC(N'CREATE UNIQUE INDEX [attendance_records_attendance_exception_id_key] ON [attendance_records]([attendance_exception_id]) WHERE [attendance_exception_id] IS NOT NULL');
 
 IF COL_LENGTH('attendance_location_attempts', 'accuracy_meters') IS NULL ALTER TABLE [attendance_location_attempts] ADD [accuracy_meters] DECIMAL(8,2) NULL;
 IF COL_LENGTH('attendance_location_attempts', 'acquired_at') IS NULL ALTER TABLE [attendance_location_attempts] ADD [acquired_at] DATETIME2 NULL;

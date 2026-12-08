@@ -1,11 +1,13 @@
 import { HIRED_APPLICATION_STATUSES } from '../services/jobOfferWorkflow';
 import { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
+import { z } from 'zod';
 import { prisma } from '../prisma';
 import { snakeKeys, parseJsonField } from '../utils/serialize';
 import { attachGuardProfiles } from '../utils/enrich';
 import { autoCheckoutExpiredAttendance } from '../services/attendanceAutoCheckout';
 import { buildAdminAttendanceWhere } from '../utils/queryFilters';
+import { readInChunks, reportDateRange, reportQuerySchema } from '../reporting/query';
 
 // Platform-wide admin views for the Super Admin panel:
 //   GET /admin/attendance            — all attendance + today stats
@@ -14,6 +16,10 @@ import { buildAdminAttendanceWhere } from '../utils/queryFilters';
 
 const HIRED_STATUSES: string[] = [...HIRED_APPLICATION_STATUSES];
 const COMMISSION_RATE = 0.1;
+const hiringQuerySchema = reportQuerySchema
+  .omit({ job_id: true })
+  .extend({ status: z.string().trim().min(1).max(50).optional() })
+  .strict();
 
 function todayDateOnly(): Date {
   const indiaNow = new Date(Date.now() + 330 * 60_000);
@@ -153,36 +159,238 @@ export async function attendance(req: Request, res: Response) {
   });
 }
 
-/** GET /admin/hiring */
-export async function hiring(_req: Request, res: Response) {
-  const [applied, selected, offers, agreements, joined, recent] = await Promise.all([
-    prisma.jobApplication.count(),
-    prisma.jobApplication.count({ where: { status: { in: HIRED_STATUSES } } }),
-    prisma.jobOffer.count(),
-    prisma.agreement.count(),
-    prisma.jobApplication.count({ where: { status: 'joined' } }),
-    prisma.agreement.findMany({ include: jobInclude, orderBy: { createdAt: 'desc' }, take: 15 }),
+/** Complete ownership choices for the filterable hiring observation. */
+export async function hiringOptions(_req: Request, res: Response) {
+  const [employers, companies, sites] = await Promise.all([
+    prisma.user.findMany({
+      where: { role: 'employer' },
+      select: { id: true, fullName: true, email: true, accountStatus: true },
+      orderBy: [{ fullName: 'asc' }, { id: 'asc' }],
+    }),
+    prisma.employerCompany.findMany({
+      select: { id: true, employerUserId: true, companyName: true, accountStatus: true },
+      orderBy: [{ companyName: 'asc' }, { id: 'asc' }],
+    }),
+    prisma.companySite.findMany({
+      select: { id: true, companyId: true, siteName: true, status: true },
+      orderBy: [{ siteName: 'asc' }, { id: 'asc' }],
+    }),
   ]);
 
-  const funnel = [
-    { stage: 'Applied', count: applied, color: '#94a3b8' },
-    { stage: 'Selected', count: selected, color: '#1d4ed8' },
-    { stage: 'Offered', count: offers, color: '#7c3aed' },
-    { stage: 'Agreement', count: agreements, color: '#0891b2' },
-    { stage: 'Joined', count: joined, color: '#166534' },
-  ];
+  return res.json({
+    employers: employers.map(row => ({
+      id: row.id,
+      label: row.email ? `${row.fullName} - ${row.email}` : row.fullName,
+      status: row.accountStatus,
+    })),
+    companies: companies.map(row => ({
+      id: row.id,
+      employer_id: row.employerUserId,
+      label: row.companyName,
+      status: row.accountStatus,
+    })),
+    sites: sites.map(row => ({
+      id: row.id,
+      company_id: row.companyId,
+      label: row.siteName,
+      status: row.status,
+    })),
+  });
+}
 
-  const recentRows = snakeKeys(recent) as Array<Record<string, any> & { guard_user_id?: string }>;
-  const enriched = await attachGuardProfiles(recentRows);
-  const recent_hires = enriched.map((a) => ({
-    guard: a.guard_profile?.full_name ?? '—',
-    employer: a.job?.company?.company_name ?? '—',
-    site: a.job?.site?.site_name ?? '—',
-    date: a.signed_at ?? a.created_at,
-    status: a.status,
-  }));
+type HiringApplication = {
+  id: string;
+  jobId: string;
+  guardUserId: string;
+  employerUserId: string | null;
+  companyId: string | null;
+  siteId: string | null;
+  status: string;
+  appliedAt: Date;
+  reviewedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  job: { id: string; title: string; employerUserId: string; companyId: string | null; siteId: string | null };
+};
 
-  return res.json({ funnel, recent_hires });
+type HiringObservation = {
+  application: HiringApplication;
+  employerId: string | null;
+  companyId: string | null;
+  siteId: string | null;
+  hiredAt: Date;
+  dateSource: 'recorded' | 'inferred';
+};
+
+function hiringScopeWhere(query: z.infer<typeof hiringQuerySchema>): Prisma.JobApplicationWhereInput {
+  const AND: Prisma.JobApplicationWhereInput[] = [];
+  if (query.employer_id) {
+    AND.push({ OR: [{ employerUserId: query.employer_id }, { employerUserId: null, job: { employerUserId: query.employer_id } }] });
+  }
+  if (query.company_id) {
+    AND.push({ OR: [{ companyId: query.company_id }, { companyId: null, job: { companyId: query.company_id } }] });
+  }
+  if (query.site_id) {
+    AND.push({ OR: [{ siteId: query.site_id }, { siteId: null, job: { siteId: query.site_id } }] });
+  }
+  return AND.length ? { AND } : {};
+}
+
+/** Filterable current and historical hiring observation. */
+export async function hiring(req: Request, res: Response) {
+  const query = hiringQuerySchema.parse(req.query);
+  const dateRange = reportDateRange(query, 'timestamp');
+  const applications = await prisma.jobApplication.findMany({
+    where: hiringScopeWhere(query),
+    select: {
+      id: true,
+      jobId: true,
+      guardUserId: true,
+      employerUserId: true,
+      companyId: true,
+      siteId: true,
+      status: true,
+      appliedAt: true,
+      reviewedAt: true,
+      createdAt: true,
+      updatedAt: true,
+      job: { select: { id: true, title: true, employerUserId: true, companyId: true, siteId: true } },
+    },
+  }) as HiringApplication[];
+
+  const statusLogs = await readInChunks(
+    applications.map(application => application.id),
+    batch => prisma.applicationStatusLog.findMany({
+      where: { applicationId: { in: batch }, newStatus: 'hired', oldStatus: { not: 'leave_requested' } },
+      select: { applicationId: true, createdAt: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    }),
+  );
+  const firstHireByApplication = new Map<string, Date>();
+  for (const event of statusLogs) {
+    if (!firstHireByApplication.has(event.applicationId)) firstHireByApplication.set(event.applicationId, event.createdAt);
+  }
+
+  const from = dateRange.gte?.getTime();
+  const through = dateRange.lt?.getTime();
+  const observations: HiringObservation[] = applications.flatMap(application => {
+    const recordedAt = firstHireByApplication.get(application.id);
+    if (!recordedAt && !HIRED_STATUSES.includes(application.status)) return [];
+    const hiredAt = recordedAt ?? application.reviewedAt ?? application.updatedAt ?? application.createdAt;
+    const time = hiredAt.getTime();
+    if (from !== undefined && time < from) return [];
+    if (through !== undefined && time >= through) return [];
+    if (query.status && application.status !== query.status) return [];
+    return [{
+      application,
+      employerId: application.employerUserId ?? application.job.employerUserId ?? null,
+      companyId: application.companyId ?? application.job.companyId ?? null,
+      siteId: application.siteId ?? application.job.siteId ?? null,
+      hiredAt,
+      dateSource: recordedAt ? 'recorded' as const : 'inferred' as const,
+    }];
+  }).sort((left, right) => right.hiredAt.getTime() - left.hiredAt.getTime() || left.application.id.localeCompare(right.application.id));
+
+  const employerIds = [...new Set(observations.map(row => row.employerId).filter((id): id is string => Boolean(id)))];
+  const companyIds = [...new Set(observations.map(row => row.companyId).filter((id): id is string => Boolean(id)))];
+  const siteIds = [...new Set(observations.map(row => row.siteId).filter((id): id is string => Boolean(id)))];
+  const [employers, companies, sites] = await Promise.all([
+    readInChunks(employerIds, batch => prisma.user.findMany({ where: { id: { in: batch } }, select: { id: true, fullName: true, email: true } })),
+    readInChunks(companyIds, batch => prisma.employerCompany.findMany({ where: { id: { in: batch } }, select: { id: true, companyName: true } })),
+    readInChunks(siteIds, batch => prisma.companySite.findMany({ where: { id: { in: batch } }, select: { id: true, siteName: true } })),
+  ]);
+  const employerById = new Map(employers.map(row => [row.id, row]));
+  const companyById = new Map(companies.map(row => [row.id, row.companyName]));
+  const siteById = new Map(sites.map(row => [row.id, row.siteName]));
+  const statusCounts: Record<string, number> = {};
+  const breakdown = new Map<string, {
+    employer_id: string | null;
+    employer: string;
+    company_id: string | null;
+    company: string;
+    site_id: string | null;
+    site: string;
+    hiring_count: number;
+    associate_ids: Set<string>;
+  }>();
+  for (const row of observations) {
+    statusCounts[row.application.status] = (statusCounts[row.application.status] ?? 0) + 1;
+    const key = `${row.employerId ?? ''}|${row.companyId ?? ''}|${row.siteId ?? ''}`;
+    const employer = row.employerId ? employerById.get(row.employerId) : null;
+    const current = breakdown.get(key) ?? {
+      employer_id: row.employerId,
+      employer: employer?.fullName ?? 'Unknown employer',
+      company_id: row.companyId,
+      company: row.companyId ? companyById.get(row.companyId) ?? 'Unknown company' : 'No company recorded',
+      site_id: row.siteId,
+      site: row.siteId ? siteById.get(row.siteId) ?? 'Unknown site' : 'No site recorded',
+      hiring_count: 0,
+      associate_ids: new Set<string>(),
+    };
+    current.hiring_count += 1;
+    current.associate_ids.add(row.application.guardUserId);
+    breakdown.set(key, current);
+  }
+
+  const skip = (query.page - 1) * query.page_size;
+  const page = observations.slice(skip, skip + query.page_size);
+  const guardIds = [...new Set(page.map(row => row.application.guardUserId))];
+  const [guardUsers, guardProfiles] = await Promise.all([
+    readInChunks(guardIds, batch => prisma.user.findMany({ where: { id: { in: batch } }, select: { id: true, fullName: true } })),
+    readInChunks(guardIds, batch => prisma.guardProfile.findMany({ where: { userId: { in: batch } }, select: { userId: true, fullName: true } })),
+  ]);
+  const guardNameById = new Map(guardUsers.map(row => [row.id, row.fullName]));
+  for (const profile of guardProfiles) if (profile.fullName) guardNameById.set(profile.userId, profile.fullName);
+
+  const total = observations.length;
+  const inferredDates = observations.filter(row => row.dateSource === 'inferred').length;
+  return res.json({
+    summary: {
+      total_hirings: total,
+      associates: new Set(observations.map(row => row.application.guardUserId)).size,
+      employers: employerIds.length,
+      companies: companyIds.length,
+      sites: siteIds.length,
+      recorded_hire_dates: total - inferredDates,
+      inferred_hire_dates: inferredDates,
+    },
+    status_counts: statusCounts,
+    warnings: inferredDates ? [{
+      code: 'inferred_hire_dates',
+      message: `${inferredDates} legacy active hiring record${inferredDates === 1 ? '' : 's'} did not have a recorded Hired transition. Its review or update time is shown as an inferred hire date.`,
+    }] : [],
+    breakdown: [...breakdown.values()]
+      .map(row => ({ ...row, associates: row.associate_ids.size, associate_ids: undefined }))
+      .sort((left, right) => right.hiring_count - left.hiring_count || left.employer.localeCompare(right.employer) || left.company.localeCompare(right.company) || left.site.localeCompare(right.site)),
+    hires: page.map(row => {
+      const employer = row.employerId ? employerById.get(row.employerId) : null;
+      return {
+        application_id: row.application.id,
+        associate_id: row.application.guardUserId,
+        associate: guardNameById.get(row.application.guardUserId) ?? 'Unknown associate',
+        employer_id: row.employerId,
+        employer: employer?.fullName ?? 'Unknown employer',
+        employer_email: employer?.email ?? null,
+        company_id: row.companyId,
+        company: row.companyId ? companyById.get(row.companyId) ?? 'Unknown company' : 'No company recorded',
+        site_id: row.siteId,
+        site: row.siteId ? siteById.get(row.siteId) ?? 'Unknown site' : 'No site recorded',
+        job_id: row.application.jobId,
+        job: row.application.job.title,
+        applied_at: row.application.appliedAt,
+        hired_at: row.hiredAt,
+        hire_date_source: row.dateSource,
+        status: row.application.status,
+      };
+    }),
+    pagination: {
+      page: query.page,
+      page_size: query.page_size,
+      total,
+      total_pages: Math.ceil(total / query.page_size),
+    },
+    timezone: 'Asia/Kolkata',
+  });
 }
 
 /** GET /admin/reports/analytics */

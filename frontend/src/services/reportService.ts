@@ -102,13 +102,75 @@ export async function updateAdminAttendanceStatus(recordId: string, status: 'app
   return data;
 }
 
-export type AdminHiring = {
-  funnel: { stage: string; count: number; color: string }[];
-  recent_hires: { guard: string; employer: string; site: string; date: string; status: string }[];
+export type AdminHiringFilters = Partial<{
+  employer_id: string;
+  company_id: string;
+  site_id: string;
+  status: string;
+  date_from: string;
+  date_to: string;
+  page: string;
+  page_size: string;
+}>;
+
+export type AdminHiringOption = { id: string; label: string; status: string };
+export type AdminHiringOptions = {
+  employers: AdminHiringOption[];
+  companies: (AdminHiringOption & { employer_id: string })[];
+  sites: (AdminHiringOption & { company_id: string })[];
 };
 
-export async function getAdminHiring(): Promise<AdminHiring> {
-  const { data } = await apiClient.get('/admin/hiring');
+export type AdminHiring = {
+  summary: {
+    total_hirings: number;
+    associates: number;
+    employers: number;
+    companies: number;
+    sites: number;
+    recorded_hire_dates: number;
+    inferred_hire_dates: number;
+  };
+  status_counts: Record<string, number>;
+  warnings: { code: string; message: string }[];
+  breakdown: {
+    employer_id: string | null;
+    employer: string;
+    company_id: string | null;
+    company: string;
+    site_id: string | null;
+    site: string;
+    hiring_count: number;
+    associates: number;
+  }[];
+  hires: {
+    application_id: string;
+    associate_id: string;
+    associate: string;
+    employer_id: string | null;
+    employer: string;
+    employer_email: string | null;
+    company_id: string | null;
+    company: string;
+    site_id: string | null;
+    site: string;
+    job_id: string;
+    job: string;
+    applied_at: string;
+    hired_at: string;
+    hire_date_source: 'recorded' | 'inferred';
+    status: string;
+  }[];
+  pagination: { page: number; page_size: number; total: number; total_pages: number };
+  timezone: 'Asia/Kolkata';
+};
+
+export async function getAdminHiring(params?: AdminHiringFilters, signal?: AbortSignal): Promise<AdminHiring> {
+  const { data } = await apiClient.get('/admin/hiring', { params, signal });
+  return data;
+}
+
+export async function getAdminHiringOptions(signal?: AbortSignal): Promise<AdminHiringOptions> {
+  const { data } = await apiClient.get('/admin/hiring/options', { signal });
   return data;
 }
 
