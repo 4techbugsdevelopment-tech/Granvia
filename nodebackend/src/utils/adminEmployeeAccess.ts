@@ -100,6 +100,7 @@ export function adminEmployeeModules(path: string, method: string): GranviaEmplo
     hiring: 'platform.hiring', wallets: 'platform.wallet', 'wallet-recharge-requests': 'platform.wallet',
     'email-logs': 'platform.email_logs', roles: 'platform.employer_roles',
     'associate-types': 'platform.associate_types', location: 'platform.locations',
+    settings: 'platform.settings',
   };
   return modules[resource] ? [modules[resource]] : [];
 }

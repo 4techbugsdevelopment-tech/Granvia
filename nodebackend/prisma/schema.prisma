@@ -352,6 +352,15 @@ model CompanySite {
   address        String?  @db.NVarChar(Max)
   latitude       Decimal? @db.Decimal(10, 6)
   longitude      Decimal? @db.Decimal(10, 6)
+  locationVerificationStatus String   @default("legacy_unverified") @map("location_verification_status") @db.NVarChar(30)
+  locationVerifiedBy         String?  @map("location_verified_by") @db.NVarChar(36)
+  locationVerifiedAt         DateTime? @map("location_verified_at")
+  coordinateSource           String?  @map("coordinate_source") @db.NVarChar(40)
+  resolvedAddress            String?  @map("resolved_address") @db.NVarChar(1000)
+  locality                   String?  @db.NVarChar(200)
+  subdistrict                String?  @db.NVarChar(200)
+  district                   String?  @db.NVarChar(200)
+  locationRevision           Int      @default(1) @map("location_revision")
   siteType       String?  @map("site_type")
   city           String?
   state          String?
@@ -368,6 +377,28 @@ model CompanySite {
 
   @@index([companyId])
   @@map("company_sites")
+}
+
+model CompanySiteLocationRevision {
+  id                         String   @id @default(uuid()) @db.NVarChar(36)
+  siteId                     String   @map("site_id") @db.NVarChar(36)
+  companyId                  String   @map("company_id") @db.NVarChar(36)
+  employerUserId             String?  @map("employer_user_id") @db.NVarChar(36)
+  changedBy                  String?  @map("changed_by") @db.NVarChar(36)
+  revision                   Int
+  previousLatitude           Decimal? @map("previous_latitude") @db.Decimal(10, 6)
+  previousLongitude          Decimal? @map("previous_longitude") @db.Decimal(10, 6)
+  latitude                   Decimal? @db.Decimal(10, 6)
+  longitude                  Decimal? @db.Decimal(10, 6)
+  verificationStatus         String   @map("verification_status") @db.NVarChar(30)
+  coordinateSource           String?  @map("coordinate_source") @db.NVarChar(40)
+  resolvedAddress            String?  @map("resolved_address") @db.NVarChar(1000)
+  reason                     String?  @db.NVarChar(1000)
+  createdAt                  DateTime @default(now()) @map("created_at")
+
+  @@index([siteId, revision])
+  @@index([employerUserId, createdAt])
+  @@map("company_site_location_revisions")
 }
 
 model CompanyDocument {
@@ -978,9 +1009,35 @@ model AttendanceRecord {
   checkInLatitude      Decimal?  @map("check_in_latitude") @db.Decimal(10, 6)
   checkInLongitude     Decimal?  @map("check_in_longitude") @db.Decimal(10, 6)
   checkInLocationName  String?   @map("check_in_location_name") @db.NVarChar(500)
+  checkInAccuracyMeters Decimal?  @map("check_in_accuracy_meters") @db.Decimal(8, 2)
+  checkInAcquiredAt     DateTime? @map("check_in_acquired_at")
+  checkInPermissionPrecision String? @map("check_in_permission_precision") @db.NVarChar(20)
+  checkInMocked         Boolean?  @map("check_in_mocked")
+  checkInLocationSource String?   @map("check_in_location_source") @db.NVarChar(40)
+  checkInAcquisitionDurationMs Int? @map("check_in_acquisition_duration_ms")
+  checkInLocationValidationStatus String? @map("check_in_location_validation_status") @db.NVarChar(40)
+  checkInLocationValidationCode String? @map("check_in_location_validation_code") @db.NVarChar(60)
+  checkInSiteLatitude   Decimal?  @map("check_in_site_latitude") @db.Decimal(10, 6)
+  checkInSiteLongitude  Decimal?  @map("check_in_site_longitude") @db.Decimal(10, 6)
+  checkInDistanceMeters Decimal?  @map("check_in_distance_meters") @db.Decimal(10, 2)
+  checkInRadiusMeters   Int?      @map("check_in_radius_meters")
   checkOutLatitude     Decimal?  @map("check_out_latitude") @db.Decimal(10, 6)
   checkOutLongitude    Decimal?  @map("check_out_longitude") @db.Decimal(10, 6)
   checkOutLocationName String?   @map("check_out_location_name") @db.NVarChar(500)
+  checkOutAccuracyMeters Decimal? @map("check_out_accuracy_meters") @db.Decimal(8, 2)
+  checkOutAcquiredAt     DateTime? @map("check_out_acquired_at")
+  checkOutPermissionPrecision String? @map("check_out_permission_precision") @db.NVarChar(20)
+  checkOutMocked         Boolean? @map("check_out_mocked")
+  checkOutLocationSource String?  @map("check_out_location_source") @db.NVarChar(40)
+  checkOutAcquisitionDurationMs Int? @map("check_out_acquisition_duration_ms")
+  checkOutLocationValidationStatus String? @map("check_out_location_validation_status") @db.NVarChar(40)
+  checkOutLocationValidationCode String? @map("check_out_location_validation_code") @db.NVarChar(60)
+  checkOutSiteLatitude   Decimal? @map("check_out_site_latitude") @db.Decimal(10, 6)
+  checkOutSiteLongitude  Decimal? @map("check_out_site_longitude") @db.Decimal(10, 6)
+  checkOutDistanceMeters Decimal? @map("check_out_distance_meters") @db.Decimal(10, 2)
+  checkOutRadiusMeters   Int?     @map("check_out_radius_meters")
+  locationPolicyVersion Int?      @map("location_policy_version")
+  attendanceExceptionId String?   @unique @map("attendance_exception_id") @db.NVarChar(36)
   entryMode            String    @default("live") @map("entry_mode")
   checkoutMethod       String?   @map("checkout_method")
   status               String    @default("pending_verification")
@@ -1008,6 +1065,14 @@ model AttendanceLocationAttempt {
   status          String   @default("blocked") @db.NVarChar(30)
   deviceLatitude  Decimal? @map("device_latitude") @db.Decimal(10, 6)
   deviceLongitude Decimal? @map("device_longitude") @db.Decimal(10, 6)
+  accuracyMeters  Decimal? @map("accuracy_meters") @db.Decimal(8, 2)
+  acquiredAt      DateTime? @map("acquired_at")
+  permissionPrecision String? @map("permission_precision") @db.NVarChar(20)
+  mocked          Boolean?
+  locationSource  String? @map("location_source") @db.NVarChar(40)
+  acquisitionDurationMs Int? @map("acquisition_duration_ms")
+  validationCode  String? @map("validation_code") @db.NVarChar(60)
+  policyVersion   Int? @map("policy_version")
   siteLatitude    Decimal? @map("site_latitude") @db.Decimal(10, 6)
   siteLongitude   Decimal? @map("site_longitude") @db.Decimal(10, 6)
   distanceMeters  Decimal? @map("distance_meters") @db.Decimal(10, 2)
@@ -1036,6 +1101,14 @@ model AttendanceExceptionRequest {
   deviceLatitude     Decimal?  @map("device_latitude") @db.Decimal(10, 6)
   deviceLongitude    Decimal?  @map("device_longitude") @db.Decimal(10, 6)
   deviceLocationName String?   @map("device_location_name") @db.NVarChar(500)
+  accuracyMeters     Decimal?  @map("accuracy_meters") @db.Decimal(8, 2)
+  acquiredAt         DateTime? @map("acquired_at")
+  permissionPrecision String?  @map("permission_precision") @db.NVarChar(20)
+  mocked             Boolean?
+  locationSource     String?   @map("location_source") @db.NVarChar(40)
+  acquisitionDurationMs Int?   @map("acquisition_duration_ms")
+  validationCode     String?   @map("validation_code") @db.NVarChar(60)
+  policyVersion      Int?      @map("policy_version")
   siteLatitude       Decimal?  @map("site_latitude") @db.Decimal(10, 6)
   siteLongitude      Decimal?  @map("site_longitude") @db.Decimal(10, 6)
   distanceMeters     Decimal?  @map("distance_meters") @db.Decimal(10, 2)
@@ -1052,6 +1125,42 @@ model AttendanceExceptionRequest {
   @@index([guardUserId, status, createdAt])
   @@index([jobId, createdAt])
   @@map("attendance_exception_requests")
+}
+
+model AttendanceLocationSetting {
+  id                         String   @id @db.NVarChar(36)
+  accuracyValidationEnabled  Boolean  @default(false) @map("accuracy_validation_enabled")
+  preciseLocationRequired    Boolean  @default(false) @map("precise_location_required")
+  maxAcceptedAccuracyMeters  Int      @default(50) @map("max_accepted_accuracy_meters")
+  poorAccuracyThresholdMeters Int     @default(100) @map("poor_accuracy_threshold_meters")
+  acquisitionTimeoutSeconds  Int      @default(30) @map("acquisition_timeout_seconds")
+  maxLocationAgeSeconds      Int      @default(30) @map("max_location_age_seconds")
+  geofenceRadiusMeters       Int      @default(250) @map("geofence_radius_meters")
+  siteVerificationRequired   Boolean  @default(false) @map("site_verification_required")
+  boundaryUncertaintyPolicy  String   @default("review") @map("boundary_uncertainty_policy") @db.NVarChar(20)
+  exceptionWorkflowEnabled   Boolean  @default(true) @map("exception_workflow_enabled")
+  mockLocationPolicy         String   @default("review") @map("mock_location_policy") @db.NVarChar(20)
+  legacyCompatibilityPolicy  String   @default("monitor") @map("legacy_compatibility_policy") @db.NVarChar(20)
+  minimumSupportedAppVersion String?  @map("minimum_supported_app_version") @db.NVarChar(30)
+  policyVersion              Int      @default(1) @map("policy_version")
+  updatedBy                  String?  @map("updated_by") @db.NVarChar(36)
+  createdAt                  DateTime @default(now()) @map("created_at")
+  updatedAt                  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("attendance_location_settings")
+}
+
+model AttendanceLocationSettingAudit {
+  id             String   @id @default(uuid()) @db.NVarChar(36)
+  actorUserId    String?  @map("actor_user_id") @db.NVarChar(36)
+  actorRole      String?  @map("actor_role") @db.NVarChar(40)
+  previousValues String?  @map("previous_values") @db.NVarChar(Max)
+  updatedValues  String   @map("updated_values") @db.NVarChar(Max)
+  ipAddress      String?  @map("ip_address") @db.NVarChar(100)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([actorUserId, createdAt])
+  @@map("attendance_location_setting_audits")
 }
 
 model AttendanceAuditEvent {

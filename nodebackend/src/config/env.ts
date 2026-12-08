@@ -40,6 +40,20 @@ export const env = {
   // misspelled production variable never silently disables location capture.
   locationCaptureEnabled: enabled(process.env.LOCATION_CAPTURE_ENABLED, true),
   attendanceGeofenceRadiusMeters: Math.max(25, Number(process.env.ATTENDANCE_GEOFENCE_RADIUS_METERS ?? 250)),
+  attendanceLocationPolicy: {
+    accuracyValidationEnabled: enabled(process.env.ATTENDANCE_GPS_ACCURACY_VALIDATION_ENABLED, false),
+    preciseLocationRequired: enabled(process.env.ATTENDANCE_PRECISE_LOCATION_REQUIRED, false),
+    maxAcceptedAccuracyMeters: boundedInteger(process.env.ATTENDANCE_MAX_ACCEPTED_ACCURACY_METERS, 50, 5, 500),
+    poorAccuracyThresholdMeters: boundedInteger(process.env.ATTENDANCE_POOR_ACCURACY_THRESHOLD_METERS, 100, 10, 2_000),
+    acquisitionTimeoutSeconds: boundedInteger(process.env.ATTENDANCE_GPS_ACQUISITION_TIMEOUT_SECONDS, 30, 5, 120),
+    maxLocationAgeSeconds: boundedInteger(process.env.ATTENDANCE_MAX_LOCATION_AGE_SECONDS, 30, 5, 300),
+    siteVerificationRequired: enabled(process.env.ATTENDANCE_SITE_VERIFICATION_REQUIRED, false),
+    boundaryUncertaintyPolicy: (process.env.ATTENDANCE_BOUNDARY_UNCERTAINTY_POLICY ?? 'review').trim().toLowerCase(),
+    exceptionWorkflowEnabled: enabled(process.env.ATTENDANCE_EXCEPTION_WORKFLOW_ENABLED, true),
+    mockLocationPolicy: (process.env.ATTENDANCE_MOCK_LOCATION_POLICY ?? 'review').trim().toLowerCase(),
+    legacyCompatibilityPolicy: (process.env.ATTENDANCE_LEGACY_COMPATIBILITY_POLICY ?? 'monitor').trim().toLowerCase(),
+    minimumSupportedAppVersion: process.env.ATTENDANCE_MINIMUM_SUPPORTED_APP_VERSION?.trim() || null,
+  },
   googleMapsApiKey: process.env.VITE_GOOGLE_MAPS_API_KEY?.trim() || process.env.GOOGLE_MAPS_API_KEY?.trim() || '',
   // Opt-in (default OFF): login requires a second-factor email OTP before a
   // token is issued. Enable only once the two-step UI is wired in every portal.

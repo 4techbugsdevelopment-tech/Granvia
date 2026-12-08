@@ -38,63 +38,103 @@ export async function listMyAttendance() {
   return (data ?? []).map(remap);
 }
 
-export async function getAttendanceConfiguration(): Promise<{ attendanceLocationEnabled: boolean; attendanceGeofenceRadiusMeters: number }> {
-  const { data } = await apiClient.get('/config/public');
-  return {
-    attendanceLocationEnabled: data?.location_capture_enabled !== false,
-    attendanceGeofenceRadiusMeters: Number(data?.attendance_geofence_radius_meters ?? 250),
-  };
-}
+export type AttendanceLocationPolicy = {
+  accuracyValidationEnabled: boolean;
+  preciseLocationRequired: boolean;
+  maxAcceptedAccuracyMeters: number;
+  poorAccuracyThresholdMeters: number;
+  acquisitionTimeoutSeconds: number;
+  maxLocationAgeSeconds: number;
+  attendanceGeofenceRadiusMeters: number;
+  siteVerificationRequired: boolean;
+  exceptionWorkflowEnabled: boolean;
+  policyVersion: number;
+};
 
-export async function checkInAttendance(input: {
+export type AttendanceLocationInput = {
   latitude?: number;
   longitude?: number;
   locationName?: string;
+  accuracyMeters?: number | null;
+  acquiredAt?: string | null;
+  permissionPrecision?: 'precise' | 'approximate' | 'unavailable' | null;
+  mocked?: boolean | null;
+  locationSource?: string | null;
+  acquisitionDurationMs?: number | null;
+  locationContractVersion?: 'v2' | null;
+  appVersion?: string | null;
+};
+
+function locationPayload(input: AttendanceLocationInput) {
+  return {
+    latitude: input.latitude,
+    longitude: input.longitude,
+    location_name: input.locationName,
+    accuracy_meters: input.accuracyMeters,
+    acquired_at: input.acquiredAt,
+    permission_precision: input.permissionPrecision,
+    mocked: input.mocked,
+    location_source: input.locationSource,
+    acquisition_duration_ms: input.acquisitionDurationMs,
+    location_contract_version: input.locationContractVersion,
+    app_version: input.appVersion,
+  };
+}
+
+export async function getAttendanceConfiguration(): Promise<{ attendanceLocationEnabled: boolean; policy: AttendanceLocationPolicy }> {
+  const { data } = await apiClient.get('/config/public');
+  const policy = data?.attendance_location_policy ?? {};
+  return {
+    attendanceLocationEnabled: data?.location_capture_enabled !== false,
+    policy: {
+      accuracyValidationEnabled: policy.accuracy_validation_enabled === true,
+      preciseLocationRequired: policy.precise_location_required === true,
+      maxAcceptedAccuracyMeters: Number(policy.max_accepted_accuracy_meters ?? 50),
+      poorAccuracyThresholdMeters: Number(policy.poor_accuracy_threshold_meters ?? 100),
+      acquisitionTimeoutSeconds: Number(policy.acquisition_timeout_seconds ?? 30),
+      maxLocationAgeSeconds: Number(policy.max_location_age_seconds ?? 30),
+      attendanceGeofenceRadiusMeters: Number(data?.attendance_geofence_radius_meters ?? 250),
+      siteVerificationRequired: policy.site_verification_required === true,
+      exceptionWorkflowEnabled: policy.exception_workflow_enabled !== false,
+      policyVersion: Number(policy.policy_version ?? 1),
+    },
+  };
+}
+
+export async function checkInAttendance(input: AttendanceLocationInput & {
   jobId?: string;
   guardRemarks?: string;
 }) {
   const { data } = await apiClient.post('/guard/attendance/check-in', {
     job_id: input.jobId,
     guard_remarks: input.guardRemarks,
-    latitude: input.latitude,
-    longitude: input.longitude,
-    location_name: input.locationName,
+    ...locationPayload(input),
   });
   return remap(data);
 }
 
-export async function checkOutAttendance(recordId: string, input: {
-  latitude?: number;
-  longitude?: number;
-  locationName?: string;
+export async function checkOutAttendance(recordId: string, input: AttendanceLocationInput & {
   guardRemarks?: string;
 }) {
   const { data } = await apiClient.patch(`/guard/attendance/${recordId}/check-out`, {
     guard_remarks: input.guardRemarks,
-    latitude: input.latitude,
-    longitude: input.longitude,
-    location_name: input.locationName,
+    ...locationPayload(input),
   });
   return remap(data);
 }
 
-export async function requestAttendanceException(input: {
+export async function requestAttendanceException(input: AttendanceLocationInput & {
   requestType: 'check_in' | 'check_out';
   message: string;
   jobId?: string;
   attendanceRecordId?: string;
-  latitude?: number;
-  longitude?: number;
-  locationName?: string;
 }) {
   const { data } = await apiClient.post('/guard/attendance/exception-requests', {
     request_type: input.requestType,
     message: input.message,
     job_id: input.jobId,
     attendance_record_id: input.attendanceRecordId,
-    latitude: input.latitude,
-    longitude: input.longitude,
-    location_name: input.locationName,
+    ...locationPayload(input),
   });
   return data;
 }

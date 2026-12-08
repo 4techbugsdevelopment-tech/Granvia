@@ -96,14 +96,33 @@ export async function reverseGeocode(lat: number, lng: number): Promise<{
 /** Browser geolocation as a promise — resolves with LatLng or null on error/denial */
 type NativeBridgeWindow = Window & {
   __GRANVIA_APK__?: boolean;
+  __GRANVIA_APP_VERSION__?: string;
   ReactNativeWebView?: { postMessage: (message: string) => void };
 };
 
-export type LocationFailureReason = 'permission_denied' | 'services_disabled' | 'timeout' | 'unavailable' | 'unsupported';
-export type CurrentPositionResult = { position: LatLng | null; error: LocationFailureReason | null };
+export type LocationFailureReason = 'permission_denied' | 'precise_required' | 'services_disabled' | 'timeout' | 'unavailable' | 'unsupported' | 'cancelled';
+export type LocationFix = LatLng & {
+  accuracyMeters: number | null;
+  acquiredAt: string;
+  permissionPrecision: 'precise' | 'approximate' | 'unavailable';
+  mocked: boolean | null;
+  source: 'native_expo' | 'browser_geolocation';
+  acquisitionDurationMs: number;
+  appVersion: string | null;
+};
+export type CurrentPositionResult = { position: LocationFix | null; error: LocationFailureReason | null };
+export type LocationAcquisitionOptions = {
+  maxAccuracyMeters?: number;
+  timeoutMs?: number;
+  maxAgeMs?: number;
+  signal?: AbortSignal;
+  onReading?: (fix: LocationFix) => void;
+};
+
+let activeAcquisition: Promise<CurrentPositionResult> | null = null;
 
 /** Obtain a fresh fix in the native Android shell; WebView geolocation is unreliable on some builds. */
-function requestNativePosition(): Promise<CurrentPositionResult | null> {
+function requestNativePosition(options: LocationAcquisitionOptions = {}): Promise<CurrentPositionResult | null> {
   const nativeWindow = window as NativeBridgeWindow;
   if (!nativeWindow.__GRANVIA_APK__ || !nativeWindow.ReactNativeWebView) {
     return Promise.resolve(null);
@@ -120,17 +139,20 @@ function requestNativePosition(): Promise<CurrentPositionResult | null> {
     const timeoutId = window.setTimeout(() => {
       window.removeEventListener('granvia-current-position', onResult);
       resolve(null);
-    }, 25000);
+    }, Math.max(10_000, Number(options.timeoutMs ?? 30_000) + 5_000));
 
     window.addEventListener('granvia-current-position', onResult);
     nativeWindow.ReactNativeWebView!.postMessage(JSON.stringify({
       type: 'GRANVIA_REQUEST_CURRENT_POSITION',
+      maxAccuracyMeters: options.maxAccuracyMeters ?? 50,
+      timeoutMs: options.timeoutMs ?? 30_000,
+      maxAgeMs: options.maxAgeMs ?? 30_000,
     }));
   });
 }
 
 /** Ask the Android shell to prompt the user and open Location Services settings. */
-function requestNativeLocationSettings(): Promise<boolean> {
+export function requestNativeLocationSettings(): Promise<boolean> {
   const nativeWindow = window as NativeBridgeWindow;
   if (!nativeWindow.__GRANVIA_APK__ || !nativeWindow.ReactNativeWebView) return Promise.resolve(false);
 
@@ -149,44 +171,116 @@ function requestNativeLocationSettings(): Promise<boolean> {
   });
 }
 
-function browserPosition(): Promise<CurrentPositionResult> {
-  if (!navigator.geolocation) return Promise.resolve({ position: null, error: 'unsupported' });
+export function requestNativeAppSettings(): Promise<boolean> {
+  const nativeWindow = window as NativeBridgeWindow;
+  if (!nativeWindow.__GRANVIA_APK__ || !nativeWindow.ReactNativeWebView) return Promise.resolve(false);
   return new Promise(resolve => {
-    navigator.geolocation.getCurrentPosition(
-      pos => resolve({ position: { lat: pos.coords.latitude, lng: pos.coords.longitude }, error: null }),
-      error => resolve({
-        position: null,
-        error: error.code === error.PERMISSION_DENIED
+    const onResult = (event: Event) => {
+      window.clearTimeout(timeoutId);
+      window.removeEventListener('granvia-location-settings-return', onResult);
+      resolve((event as CustomEvent<{ retry?: boolean }>).detail?.retry === true);
+    };
+    const timeoutId = window.setTimeout(() => {
+      window.removeEventListener('granvia-location-settings-return', onResult);
+      resolve(false);
+    }, 120000);
+    window.addEventListener('granvia-location-settings-return', onResult);
+    nativeWindow.ReactNativeWebView!.postMessage(JSON.stringify({ type: 'GRANVIA_OPEN_APP_SETTINGS' }));
+  });
+}
+
+function browserAcquisition(options: LocationAcquisitionOptions): Promise<CurrentPositionResult> {
+  if (!navigator.geolocation) return Promise.resolve({ position: null, error: 'unsupported' });
+  const startedAt = Date.now();
+  const timeoutMs = Math.min(120_000, Math.max(5_000, Number(options.timeoutMs ?? 30_000)));
+  const maxAgeMs = Math.min(300_000, Math.max(5_000, Number(options.maxAgeMs ?? 30_000)));
+  const maxAccuracy = Math.max(5, Number(options.maxAccuracyMeters ?? 50));
+  return new Promise(resolve => {
+    let best: LocationFix | null = null;
+    let completed = false;
+    let watchId: number | null = null;
+    let timer: number | null = null;
+    const finish = (position: LocationFix | null, error: LocationFailureReason | null) => {
+      if (completed) return;
+      completed = true;
+      if (watchId != null) navigator.geolocation.clearWatch(watchId);
+      if (timer != null) window.clearTimeout(timer);
+      options.signal?.removeEventListener('abort', abort);
+      resolve({ position, error });
+    };
+    const abort = () => finish(null, 'cancelled');
+    if (options.signal?.aborted) return abort();
+    options.signal?.addEventListener('abort', abort, { once: true });
+    timer = window.setTimeout(() => finish(best, best ? null : 'timeout'), timeoutMs);
+    watchId = navigator.geolocation.watchPosition(
+      pos => {
+        const acquiredAtMs = Number(pos.timestamp);
+        if (!Number.isFinite(acquiredAtMs) || Date.now() - acquiredAtMs > maxAgeMs || acquiredAtMs > Date.now() + 10_000) return;
+        const accuracy = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null;
+        const fix: LocationFix = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracyMeters: accuracy,
+          acquiredAt: new Date(acquiredAtMs).toISOString(),
+          permissionPrecision: 'unavailable',
+          mocked: null,
+          source: 'browser_geolocation',
+          acquisitionDurationMs: Date.now() - startedAt,
+          appVersion: null,
+        };
+        if (!Number.isFinite(fix.lat) || !Number.isFinite(fix.lng)) return;
+        if (!best || (accuracy != null && (best.accuracyMeters == null || accuracy < best.accuracyMeters))) best = fix;
+        options.onReading?.(fix);
+        if (accuracy != null && accuracy <= maxAccuracy) finish(fix, null);
+      },
+      error => {
+        const reason: LocationFailureReason = error.code === error.PERMISSION_DENIED
           ? 'permission_denied'
           : error.code === error.TIMEOUT
             ? 'timeout'
             : error.code === error.POSITION_UNAVAILABLE
               ? 'services_disabled'
-              : 'unavailable',
-      }),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 },
+              : 'unavailable';
+        if (!best || reason === 'permission_denied') finish(best, best ? null : reason);
+      },
+      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 },
     );
   });
 }
 
+export async function acquireHighAccuracyPosition(options: LocationAcquisitionOptions = {}): Promise<CurrentPositionResult> {
+  if (activeAcquisition) return activeAcquisition;
+  activeAcquisition = (async () => {
+    const native = await requestNativePosition(options);
+    if (native) return native;
+    return browserAcquisition(options);
+  })();
+  try {
+    return await activeAcquisition;
+  } finally {
+    activeAcquisition = null;
+  }
+}
+
 export async function getCurrentPositionResult(): Promise<CurrentPositionResult> {
-  const native = await requestNativePosition();
+  const native = await requestNativePosition({ maxAccuracyMeters: 100, timeoutMs: 15_000, maxAgeMs: 30_000 });
   if (native?.position) return native;
   if (native?.error === 'permission_denied') return native;
+  if (native?.error === 'precise_required') return native;
   if (native?.error === 'services_disabled') {
     const retry = await requestNativeLocationSettings();
-    if (retry) return (await requestNativePosition()) ?? { position: null, error: 'unavailable' };
+    if (retry) return (await requestNativePosition({ maxAccuracyMeters: 100, timeoutMs: 15_000 })) ?? { position: null, error: 'unavailable' };
     return native;
   }
   if (native) return native;
 
-  const first = await browserPosition();
+  const first = await browserAcquisition({ maxAccuracyMeters: 100, timeoutMs: 15_000, maxAgeMs: 30_000 });
   if (first.position || (first.error !== 'services_disabled' && first.error !== 'timeout')) return first;
 
   // A packaged Android WebView reports POSITION_UNAVAILABLE when the device's
   // location service is switched off. Open settings, then retry after return.
   const retry = await requestNativeLocationSettings();
-  return retry ? browserPosition() : first;
+  return retry ? browserAcquisition({ maxAccuracyMeters: 100, timeoutMs: 15_000, maxAgeMs: 30_000 }) : first;
 }
 
 export async function getCurrentPosition(): Promise<LatLng | null> {

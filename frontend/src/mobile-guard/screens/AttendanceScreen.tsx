@@ -11,16 +11,25 @@ import {
   saveHistoricalAttendance,
   updateMyAttendance,
   getAttendanceConfiguration,
+  type AttendanceLocationPolicy,
+  type AttendanceLocationInput,
 } from '../../services/attendanceService';
 import { listMyApplications } from '../../services/applicationService';
-import { getCurrentPosition, reverseGeocode } from '../../lib/geoUtils';
+import {
+  acquireHighAccuracyPosition,
+  requestNativeAppSettings,
+  requestNativeLocationSettings,
+  type LocationFailureReason,
+  type LocationFix,
+} from '../../lib/geoUtils';
+import { resolveLocationName } from '../../services/geocodingService';
 import { getErrorMessage } from '../../services/apiErrors';
 
-type CapturedLocation = {
-  lat: number;
-  lng: number;
+type CapturedLocation = LocationFix & {
   locationName: string;
 };
+
+type LocationStage = 'idle' | 'checking_permissions' | 'acquiring' | 'improving' | 'verifying' | 'verified' | 'failed';
 
 type AttendanceRequestPrompt = {
   type: 'in' | 'out';
@@ -77,7 +86,7 @@ function coordinateLabel(lat: number, lng: number) {
   return `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
 }
 
-function reverseLocationName(result: Awaited<ReturnType<typeof reverseGeocode>> | null, lat: number, lng: number) {
+function reverseLocationName(result: Awaited<ReturnType<typeof resolveLocationName>> | null, lat: number, lng: number) {
   const name = [result?.address, result?.city, result?.state, result?.pincode]
     .filter(Boolean)
     .join(', ')
@@ -171,6 +180,10 @@ export default function AttendanceScreen() {
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1));
   const [selectedDate, setSelectedDate] = useState(() => localDateValue(now));
   const [locationRequired, setLocationRequired] = useState<boolean | null>(null);
+  const [locationPolicy, setLocationPolicy] = useState<AttendanceLocationPolicy | null>(null);
+  const [locationStage, setLocationStage] = useState<LocationStage>('idle');
+  const [locationAccuracy, setLocationAccuracy] = useState<number | null>(null);
+  const [locationFailure, setLocationFailure] = useState<LocationFailureReason | null>(null);
   const [requestPrompt, setRequestPrompt] = useState<AttendanceRequestPrompt | null>(null);
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [requestMessage, setRequestMessage] = useState('');
@@ -183,11 +196,38 @@ export default function AttendanceScreen() {
   };
 
   const captureDeviceLocation = async (): Promise<CapturedLocation | null> => {
-    const position = await getCurrentPosition();
-    if (!position) {
-      return null;
+    if (!locationPolicy) throw new Error('Attendance location settings are still loading.');
+    setLocationFailure(null);
+    setLocationStage('checking_permissions');
+    const result = await acquireHighAccuracyPosition({
+      maxAccuracyMeters: locationPolicy.maxAcceptedAccuracyMeters,
+      timeoutMs: locationPolicy.acquisitionTimeoutSeconds * 1000,
+      maxAgeMs: locationPolicy.maxLocationAgeSeconds * 1000,
+      onReading: reading => {
+        setLocationAccuracy(reading.accuracyMeters);
+        setLocationStage(reading.accuracyMeters != null && reading.accuracyMeters > locationPolicy.maxAcceptedAccuracyMeters ? 'improving' : 'acquiring');
+      },
+    });
+    if (!result.position) {
+      setLocationFailure(result.error);
+      setLocationStage('failed');
+      const message = result.error === 'precise_required'
+        ? 'Precise Location is required. Enable it in device settings and retry.'
+        : result.error === 'services_disabled'
+          ? 'Location services are disabled. Turn on GPS and retry.'
+          : result.error === 'permission_denied'
+            ? 'Location permission was denied. Allow Precise Location and retry.'
+            : result.error === 'timeout'
+              ? 'GPS acquisition timed out. Move to an open area and retry.'
+              : 'Unable to acquire the device location. Please retry.';
+      const failure = new Error(message) as Error & { locationFailure?: LocationFailureReason };
+      if (result.error) failure.locationFailure = result.error;
+      throw failure;
     }
-    const reverse = await reverseGeocode(position.lat, position.lng);
+    const position = result.position;
+    setLocationAccuracy(position.accuracyMeters);
+    setLocationStage(position.accuracyMeters != null && position.accuracyMeters > locationPolicy.maxAcceptedAccuracyMeters ? 'improving' : 'verifying');
+    const reverse = await resolveLocationName(position.lat, position.lng);
     return {
       ...position,
       locationName: reverseLocationName(reverse, position.lat, position.lng),
@@ -196,7 +236,7 @@ export default function AttendanceScreen() {
 
   useEffect(() => {
     void getAttendanceConfiguration()
-      .then(config => setLocationRequired(config.attendanceLocationEnabled))
+      .then(config => { setLocationRequired(config.attendanceLocationEnabled); setLocationPolicy(config.policy); })
       .catch(() => setLocationRequired(true));
     listMyApplications().then(data => setApplications(data ?? [])).catch(() => {});
     const load = () => listMyAttendance()
@@ -236,25 +276,38 @@ export default function AttendanceScreen() {
     try {
       if (locationRequired === null) throw new Error('Attendance settings are still loading. Please try again.');
       position = await captureDeviceLocation();
+      setLocationStage('verifying');
+      const locationInput: AttendanceLocationInput = {
+        latitude: position?.lat,
+        longitude: position?.lng,
+        locationName: position?.locationName,
+        accuracyMeters: position?.accuracyMeters,
+        acquiredAt: position?.acquiredAt,
+        permissionPrecision: position?.permissionPrecision,
+        mocked: position?.mocked,
+        locationSource: position?.source,
+        acquisitionDurationMs: position?.acquisitionDurationMs,
+        locationContractVersion: position?.accuracyMeters != null && position?.acquiredAt ? 'v2' : null,
+        appVersion: position?.appVersion,
+      };
       if (type === 'in') {
         const record = await checkInAttendance({
-          latitude: position?.lat,
-          longitude: position?.lng,
-          locationName: position?.locationName,
+          ...locationInput,
           jobId: currentJobId,
         });
         setRecords(prev => [record, ...prev]);
       } else if (todayRecord) {
         const record = await checkOutAttendance(todayRecord.id, {
-          latitude: position?.lat,
-          longitude: position?.lng,
-          locationName: position?.locationName,
+          ...locationInput,
         });
         setRecords(prev => prev.map(r => (r.id === record.id ? record : r)));
       }
       setSuccessType(type);
+      setLocationStage('verified');
       setTimeout(() => setSuccessType(null), 2000);
     } catch (e: any) {
+      if (e?.locationFailure) setLocationFailure(e.locationFailure);
+      setLocationStage('failed');
       showError(e, type === 'in' ? 'Could not check in.' : 'Could not check out.');
       const locationError = e?.response?.data?.attendance_location_error;
       if (locationError?.request_attendance_available) {
@@ -265,6 +318,13 @@ export default function AttendanceScreen() {
                 lat: Number(locationError.device_latitude),
                 lng: Number(locationError.device_longitude),
                 locationName: position?.locationName ?? `Device GPS ${coordinateLabel(Number(locationError.device_latitude), Number(locationError.device_longitude))}`,
+                accuracyMeters: locationError.accuracy_meters == null ? null : Number(locationError.accuracy_meters),
+                acquiredAt: locationError.acquired_at ?? new Date().toISOString(),
+                permissionPrecision: locationError.permission_precision ?? 'unavailable',
+                mocked: locationError.mocked ?? null,
+                source: position?.source ?? 'browser_geolocation',
+                acquisitionDurationMs: position?.acquisitionDurationMs ?? 0,
+                appVersion: position?.appVersion ?? null,
               }
             : position,
           jobId: type === 'in' ? currentJobId : todayRecord?.job_id ?? todayRecord?.job_posts?.id,
@@ -295,6 +355,14 @@ export default function AttendanceScreen() {
         latitude: requestPrompt.position?.lat,
         longitude: requestPrompt.position?.lng,
         locationName: requestPrompt.position?.locationName,
+        accuracyMeters: requestPrompt.position?.accuracyMeters,
+        acquiredAt: requestPrompt.position?.acquiredAt,
+        permissionPrecision: requestPrompt.position?.permissionPrecision,
+        mocked: requestPrompt.position?.mocked,
+        locationSource: requestPrompt.position?.source,
+        acquisitionDurationMs: requestPrompt.position?.acquisitionDurationMs,
+        locationContractVersion: requestPrompt.position?.accuracyMeters != null ? 'v2' : null,
+        appVersion: requestPrompt.position?.appVersion,
       });
       setRequestPrompt(null);
       setShowRequestModal(false);
@@ -306,6 +374,13 @@ export default function AttendanceScreen() {
     } finally {
       setRequestSaving(false);
     }
+  };
+
+  const openLocationSettings = async () => {
+    const opened = locationFailure === 'services_disabled'
+      ? await requestNativeLocationSettings()
+      : await requestNativeAppSettings();
+    if (!opened) setFlashError('Open your device settings, enable Precise Location for Granvia, then retry.');
   };
 
   const saveHistory = async (event: FormEvent<HTMLFormElement>) => {
@@ -527,6 +602,29 @@ export default function AttendanceScreen() {
                     <div className="font-bold" style={{ color: '#0f1e3c' }}>{formatHours(todayRecord?.total_hours) || '--'}</div>
                   </div>
                 </div>
+
+                {locationStage !== 'idle' && locationStage !== 'verified' && (
+                  <div className={`mb-4 rounded-xl px-3 py-2 text-left text-xs ${locationStage === 'failed' ? 'bg-amber-50 text-amber-800' : 'bg-blue-50 text-blue-800'}`}>
+                    <p className="font-semibold">
+                      {locationStage === 'checking_permissions' ? 'Checking location permissions...'
+                        : locationStage === 'acquiring' ? 'Acquiring GPS location...'
+                          : locationStage === 'improving' ? 'Improving GPS accuracy...'
+                            : locationStage === 'verifying' ? 'Verifying assigned work site...'
+                              : locationFailure === 'precise_required' ? 'Precise Location required'
+                                : locationFailure === 'services_disabled' ? 'Location services disabled'
+                                  : 'Unable to verify location'}
+                    </p>
+                    {locationAccuracy != null && <p className="mt-1">Current GPS accuracy: approximately {Math.round(locationAccuracy)} m</p>}
+                    {locationStage === 'failed' && (
+                      <div className="mt-2 flex gap-2">
+                        <button type="button" disabled={marking} onClick={() => void handleMark(todayRecord && !todayRecord.out_time ? 'out' : 'in')} className="rounded-lg bg-amber-700 px-3 py-2 font-bold text-white disabled:opacity-60">Retry Location</button>
+                        {['precise_required', 'permission_denied', 'services_disabled'].includes(locationFailure ?? '') && (
+                          <button type="button" onClick={() => void openLocationSettings()} className="rounded-lg border border-amber-400 bg-white px-3 py-2 font-bold">Open Settings</button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Action buttons */}
                 <div className="flex gap-3">

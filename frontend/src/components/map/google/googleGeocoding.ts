@@ -6,6 +6,15 @@ type SiteAddressResult = {
   city: string;
   state: string;
   pincode: string;
+  locality?: string;
+  subdistrict?: string;
+  district?: string;
+};
+
+export type AddressSuggestion = SiteAddressResult & {
+  formattedAddress: string;
+  placeId: string;
+  position: LatLng;
 };
 
 function componentValue(components: any[], type: string) {
@@ -34,6 +43,37 @@ export async function geocodeAddressWithGoogle(address: string): Promise<LatLng 
   return location ? { lat: location.lat(), lng: location.lng() } : null;
 }
 
+function suggestionFromResult(result: any): AddressSuggestion | null {
+  const location = result.geometry?.location;
+  if (!location) return null;
+  const components = result.address_components ?? [];
+  const locality = componentValue(components, 'locality')
+    || componentValue(components, 'sublocality_level_1')
+    || componentValue(components, 'village');
+  const subdistrict = componentValue(components, 'administrative_area_level_3');
+  const district = componentValue(components, 'administrative_area_level_2');
+  return {
+    formattedAddress: result.formatted_address ?? '',
+    placeId: result.place_id ?? '',
+    position: { lat: location.lat(), lng: location.lng() },
+    address: buildAddressLine(components) || result.formatted_address || '',
+    city: locality || subdistrict || district,
+    state: componentValue(components, 'administrative_area_level_1'),
+    pincode: componentValue(components, 'postal_code'),
+    locality,
+    subdistrict,
+    district,
+  };
+}
+
+export async function searchAddressesWithGoogle(address: string): Promise<AddressSuggestion[]> {
+  const query = address.trim();
+  if (!query) return [];
+  const maps = await loadGoogleMaps();
+  const response = await new maps.Geocoder().geocode({ address: query, region: 'IN', componentRestrictions: { country: 'IN' } });
+  return (response.results ?? []).map(suggestionFromResult).filter(Boolean).slice(0, 5) as AddressSuggestion[];
+}
+
 export async function reverseGeocodeWithGoogle(lat: number, lng: number): Promise<SiteAddressResult | null> {
   const maps = await loadGoogleMaps();
   const geocoder = new maps.Geocoder();
@@ -41,6 +81,8 @@ export async function reverseGeocodeWithGoogle(lat: number, lng: number): Promis
   const result = response.results?.[0];
   if (!result) return null;
 
+  const suggestion = suggestionFromResult(result);
+  if (!suggestion) return null;
   const components = result.address_components ?? [];
   const city =
     componentValue(components, 'locality') ||
@@ -48,9 +90,12 @@ export async function reverseGeocodeWithGoogle(lat: number, lng: number): Promis
     componentValue(components, 'postal_town');
 
   return {
-    address: buildAddressLine(components) || result.formatted_address || '',
+    address: suggestion.address,
     city,
     state: componentValue(components, 'administrative_area_level_1'),
     pincode: componentValue(components, 'postal_code'),
+    locality: suggestion.locality,
+    subdistrict: suggestion.subdistrict,
+    district: suggestion.district,
   };
 }

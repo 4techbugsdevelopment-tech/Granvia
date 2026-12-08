@@ -16,6 +16,7 @@ import { StatusBar } from 'expo-status-bar';
 import {
   WebView,
   type WebViewNavigation,
+  type WebViewMessageEvent,
 } from 'react-native-webview';
 import Constants from 'expo-constants';
 import * as Location from 'expo-location';
@@ -30,10 +31,28 @@ const APP_URL: string =
 
 // Marks the WebView as the packaged APK so the web app switches to full-screen
 // mode and routes to the universal app.
+const APP_VERSION = Constants.expoConfig?.version ?? 'unknown';
+const TRUSTED_APP_ORIGIN = (() => { try { return new URL(APP_URL).origin; } catch { return APP_URL; } })();
 const INJECT_BEFORE_LOAD = `
   window.__GRANVIA_APK__ = true;
+  window.__GRANVIA_APP_VERSION__ = ${JSON.stringify(APP_VERSION)};
   true;
 `;
+
+type NativePositionResult = {
+  position: {
+    lat: number;
+    lng: number;
+    accuracyMeters: number | null;
+    acquiredAt: string;
+    permissionPrecision: 'precise';
+    mocked: boolean | null;
+    source: 'native_expo';
+    acquisitionDurationMs: number;
+    appVersion: string;
+  } | null;
+  error: 'permission_denied' | 'precise_required' | 'services_disabled' | 'timeout' | 'unavailable' | 'cancelled' | null;
+};
 
 export default function App() {
   const webRef = useRef<WebView>(null);
@@ -41,6 +60,8 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const waitingForLocationSettings = useRef(false);
   const locationSettingsWasBackgrounded = useRef(false);
+  const locationRequestInFlight = useRef(false);
+  const cancelLocationAcquisition = useRef<(() => void) | null>(null);
 
   // Android hardware back button navigates WebView history instead of exiting.
   useEffect(() => {
@@ -58,10 +79,7 @@ export default function App() {
 
   const onNav = (nav: WebViewNavigation) => setCanGoBack(nav.canGoBack);
 
-  const sendCurrentPositionResult = (result: {
-    position: { lat: number; lng: number } | null;
-    error: 'permission_denied' | 'services_disabled' | 'timeout' | 'unavailable' | null;
-  }) => {
+  const sendCurrentPositionResult = (result: NativePositionResult) => {
     webRef.current?.injectJavaScript(`
       window.dispatchEvent(new CustomEvent('granvia-current-position', {
         detail: ${JSON.stringify(result)}
@@ -81,8 +99,10 @@ export default function App() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
-      if (!waitingForLocationSettings.current) return;
-      if (state !== 'active') locationSettingsWasBackgrounded.current = true;
+      if (state !== 'active') {
+        cancelLocationAcquisition.current?.();
+        if (waitingForLocationSettings.current) locationSettingsWasBackgrounded.current = true;
+      }
       if (state === 'active' && locationSettingsWasBackgrounded.current) {
         waitingForLocationSettings.current = false;
         locationSettingsWasBackgrounded.current = false;
@@ -92,51 +112,107 @@ export default function App() {
     return () => subscription.remove();
   }, []);
 
-  // Fetch the coordinate in the native layer. Runtime permission alone is not
-  // enough because Android WebView can report POSITION_UNAVAILABLE even when
-  // GPS is enabled.
-  const requestCurrentPosition = async () => {
+  useEffect(() => () => cancelLocationAcquisition.current?.(), []);
+
+  const requestCurrentPosition = async (options?: { maxAccuracyMeters?: number; timeoutMs?: number; maxAgeMs?: number }) => {
+    if (locationRequestInFlight.current) return;
+    locationRequestInFlight.current = true;
+    const startedAt = Date.now();
+    const finish = (result: NativePositionResult) => {
+      if (!locationRequestInFlight.current) return;
+      locationRequestInFlight.current = false;
+      cancelLocationAcquisition.current = null;
+      sendCurrentPositionResult(result);
+    };
     if (Platform.OS !== 'android') {
-      sendCurrentPositionResult({ position: null, error: 'unavailable' });
+      finish({ position: null, error: 'unavailable' });
       return;
     }
 
     try {
       const fine = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
       const coarse = PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION;
-      const alreadyGranted =
-        (await PermissionsAndroid.check(fine)) ||
-        (await PermissionsAndroid.check(coarse));
-
-      if (!alreadyGranted) {
+      let fineGranted = await PermissionsAndroid.check(fine);
+      if (!fineGranted) {
         const results = await PermissionsAndroid.requestMultiple([fine, coarse]);
-        const granted =
-          results[fine] === PermissionsAndroid.RESULTS.GRANTED ||
-          results[coarse] === PermissionsAndroid.RESULTS.GRANTED;
-        if (!granted) {
-          sendCurrentPositionResult({ position: null, error: 'permission_denied' });
-          if (results[fine] === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN || results[coarse] === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
-            Alert.alert('Location permission required', 'Enable location permission for Granvia in App Settings.', [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Open Settings', onPress: () => void Linking.openSettings() },
-            ]);
-          }
+        fineGranted = results[fine] === PermissionsAndroid.RESULTS.GRANTED;
+        const coarseGranted = results[coarse] === PermissionsAndroid.RESULTS.GRANTED || await PermissionsAndroid.check(coarse);
+        if (!fineGranted && coarseGranted) {
+          finish({ position: null, error: 'precise_required' });
+          Alert.alert('Precise Location required', 'Precise Location is required to verify your attendance at the assigned work site. Please enable Precise Location in device settings.', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Open Settings', onPress: () => void Linking.openSettings() },
+          ]);
+          return;
+        }
+        if (!fineGranted) {
+          finish({ position: null, error: 'permission_denied' });
+          const permanentlyDenied = results[fine] === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN;
+          if (permanentlyDenied) Alert.alert('Location permission required', 'Enable Precise Location for Granvia in App Settings.', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Open Settings', onPress: () => void Linking.openSettings() },
+          ]);
           return;
         }
       }
 
       if (!(await Location.hasServicesEnabledAsync())) {
-        sendCurrentPositionResult({ position: null, error: 'services_disabled' });
+        finish({ position: null, error: 'services_disabled' });
         return;
       }
 
-      const fix = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-      sendCurrentPositionResult({
-        position: { lat: fix.coords.latitude, lng: fix.coords.longitude },
-        error: null,
+      const maxAccuracyMeters = Math.max(5, Number(options?.maxAccuracyMeters ?? 50));
+      const timeoutMs = Math.min(120_000, Math.max(5_000, Number(options?.timeoutMs ?? 30_000)));
+      const maxAgeMs = Math.min(300_000, Math.max(5_000, Number(options?.maxAgeMs ?? 30_000)));
+      let best: Location.LocationObject | null = null;
+      let subscription: Location.LocationSubscription | null = null;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let completed = false;
+
+      const stop = () => {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        subscription?.remove();
+        subscription = null;
+      };
+      const completeWith = (fix: Location.LocationObject | null, error: NativePositionResult['error']) => {
+        if (completed) return;
+        completed = true;
+        stop();
+        if (!fix) return finish({ position: null, error });
+        const accuracy = typeof fix.coords.accuracy === 'number' && Number.isFinite(fix.coords.accuracy) ? fix.coords.accuracy : null;
+        finish({
+          position: {
+            lat: fix.coords.latitude,
+            lng: fix.coords.longitude,
+            accuracyMeters: accuracy,
+            acquiredAt: new Date(fix.timestamp).toISOString(),
+            permissionPrecision: 'precise',
+            mocked: typeof fix.mocked === 'boolean' ? fix.mocked : null,
+            source: 'native_expo',
+            acquisitionDurationMs: Date.now() - startedAt,
+            appVersion: APP_VERSION,
+          },
+          error,
+        });
+      };
+      cancelLocationAcquisition.current = () => completeWith(null, 'cancelled');
+      timer = setTimeout(() => completeWith(best, best ? null : 'timeout'), timeoutMs);
+      const createdSubscription = await Location.watchPositionAsync({
+        accuracy: Location.Accuracy.Highest,
+        timeInterval: 1_000,
+        distanceInterval: 0,
+      }, (fix) => {
+        if (Date.now() - fix.timestamp > maxAgeMs) return;
+        if (!Number.isFinite(fix.coords.latitude) || !Number.isFinite(fix.coords.longitude)) return;
+        const accuracy = fix.coords.accuracy;
+        if (!best || (accuracy != null && (best.coords.accuracy == null || accuracy < best.coords.accuracy))) best = fix;
+        if (accuracy != null && accuracy <= maxAccuracyMeters) completeWith(fix, null);
       });
+      subscription = createdSubscription;
+      if (completed) createdSubscription.remove();
     } catch {
-      sendCurrentPositionResult({ position: null, error: 'unavailable' });
+      finish({ position: null, error: 'unavailable' });
     }
   };
 
@@ -164,13 +240,21 @@ export default function App() {
     );
   };
 
-  const onMessage = (event: { nativeEvent: { data: string } }) => {
+  const onMessage = (event: WebViewMessageEvent) => {
     try {
-      const message = JSON.parse(event.nativeEvent.data) as { type?: string };
+      if (!event.nativeEvent.url.startsWith(TRUSTED_APP_ORIGIN)) return;
+      const message = JSON.parse(event.nativeEvent.data) as { type?: string; maxAccuracyMeters?: number; timeoutMs?: number; maxAgeMs?: number };
       if (message.type === 'GRANVIA_REQUEST_CURRENT_POSITION') {
-        void requestCurrentPosition();
+        void requestCurrentPosition(message);
       } else if (message.type === 'GRANVIA_OPEN_LOCATION_SETTINGS') {
         openLocationSettings();
+      } else if (message.type === 'GRANVIA_OPEN_APP_SETTINGS') {
+        waitingForLocationSettings.current = true;
+        locationSettingsWasBackgrounded.current = false;
+        void Linking.openSettings().catch(() => {
+          waitingForLocationSettings.current = false;
+          sendLocationSettingsResult(false);
+        });
       }
     } catch {
       // Ignore messages that are not part of the native bridge.

@@ -9,6 +9,12 @@ import { attachGuardProfiles } from '../utils/enrich';
 import { autoCheckoutExpiredAttendance, scheduledCheckout } from '../services/attendanceAutoCheckout';
 import { env } from '../config/env';
 import { debitEmployerWalletForPayment } from './walletController';
+import {
+  getAttendanceLocationPolicy,
+  validateAttendanceLocation,
+  type AttendanceLocationEvidence,
+  type LocationValidationResult,
+} from '../services/attendanceLocationPolicy';
 
 // Guard-facing attendance controller.
 
@@ -19,13 +25,23 @@ const jobInclude = {
       title: true,
       dutyHours: true,
       company: { select: { id: true, companyName: true, registeredAddress: true, billingAddress: true, city: true, state: true, pincode: true } },
-      site: { select: { id: true, siteName: true, address: true, city: true, state: true, pincode: true, latitude: true, longitude: true } },
+      site: { select: { id: true, siteName: true, address: true, city: true, state: true, pincode: true, latitude: true, longitude: true, locationVerificationStatus: true } },
     },
   },
 } as const;
 
 const latitude = z.coerce.number().min(-90).max(90);
 const longitude = z.coerce.number().min(-180).max(180);
+const locationEvidenceFields = {
+  accuracy_meters: z.coerce.number().finite().min(0).max(10_000).nullish(),
+  acquired_at: z.string().datetime({ offset: true }).nullish(),
+  permission_precision: z.enum(['precise', 'approximate', 'unavailable']).nullish(),
+  mocked: z.boolean().nullish(),
+  location_source: z.string().trim().min(1).max(40).nullish(),
+  acquisition_duration_ms: z.coerce.number().int().min(0).max(300_000).nullish(),
+  location_contract_version: z.literal('v2').nullish(),
+  app_version: z.string().trim().max(30).nullish(),
+};
 
 const checkInSchema = z.object({
   job_id: z.string().uuid().nullish(),
@@ -33,6 +49,7 @@ const checkInSchema = z.object({
   latitude: latitude.nullish(),
   longitude: longitude.nullish(),
   location_name: z.string().trim().max(500).nullish(),
+  ...locationEvidenceFields,
 });
 
 const checkOutSchema = z.object({
@@ -40,6 +57,7 @@ const checkOutSchema = z.object({
   latitude: latitude.nullish(),
   longitude: longitude.nullish(),
   location_name: z.string().trim().max(500).nullish(),
+  ...locationEvidenceFields,
 });
 
 const attendanceExceptionRequestSchema = z.object({
@@ -50,11 +68,12 @@ const attendanceExceptionRequestSchema = z.object({
   latitude: latitude.nullish(),
   longitude: longitude.nullish(),
   location_name: z.string().trim().max(500).nullish(),
+  ...locationEvidenceFields,
 });
 
 const attendanceExceptionDecisionSchema = z.object({
   status: z.enum(['approved', 'rejected']),
-  employer_remarks: z.string().trim().max(2000).nullish(),
+  employer_remarks: z.string().trim().min(3, 'Review remarks are required.').max(2000),
 });
 
 type AttendanceAuditDelegate = NonNullable<typeof prisma.attendanceAuditEvent>;
@@ -155,17 +174,6 @@ async function writeAttendanceAudit(db: AttendanceAuditDb, input: AttendanceAudi
   });
 }
 
-function distanceMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const earthKm = 6371;
-  const dLat = toRad(b.lat - a.lat);
-  const dLng = toRad(b.lng - a.lng);
-  const h =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return earthKm * 2 * Math.asin(Math.sqrt(h)) * 1000;
-}
-
 function siteAddress(job: {
   site?: { siteName?: string | null; address?: string | null; city?: string | null; state?: string | null; pincode?: string | null; latitude?: Prisma.Decimal | number | string | null; longitude?: Prisma.Decimal | number | string | null } | null;
   company?: { registeredAddress?: string | null; billingAddress?: string | null; city?: string | null; state?: string | null; pincode?: string | null } | null;
@@ -177,52 +185,52 @@ function siteAddress(job: {
     || 'job location';
 }
 
-function geofenceDetails(params: {
-  job: {
-    site?: { latitude?: Prisma.Decimal | number | string | null; longitude?: Prisma.Decimal | number | string | null } | null;
-  };
+type LocationInput = {
   latitude?: number | null;
   longitude?: number | null;
-}) {
-  const radius = env.attendanceGeofenceRadiusMeters;
-  const siteLat = params.job.site?.latitude == null ? null : Number(params.job.site.latitude);
-  const siteLng = params.job.site?.longitude == null ? null : Number(params.job.site.longitude);
+  accuracy_meters?: number | null;
+  acquired_at?: string | null;
+  permission_precision?: 'precise' | 'approximate' | 'unavailable' | null;
+  mocked?: boolean | null;
+  location_source?: string | null;
+  acquisition_duration_ms?: number | null;
+  location_contract_version?: 'v2' | null;
+};
 
-  if (params.latitude == null || params.longitude == null) {
-    return {
-      ok: false,
-      reason: 'Device location was not captured. Attendance can be marked only from the assigned job location.',
-      distance: null,
-      radius,
-      siteLat,
-      siteLng,
-    };
-  }
-
-  if (siteLat == null || siteLng == null || Number.isNaN(siteLat) || Number.isNaN(siteLng)) {
-    return {
-      ok: false,
-      reason: 'Assigned job site is not configured with map coordinates. Request attendance for employer review.',
-      distance: null,
-      radius,
-      siteLat,
-      siteLng,
-    };
-  }
-
-  const distance = distanceMeters(
-    { lat: params.latitude, lng: params.longitude },
-    { lat: siteLat, lng: siteLng },
-  );
+function locationEvidence(data: LocationInput): AttendanceLocationEvidence {
   return {
-    ok: distance <= radius,
-    reason: distance <= radius
-      ? null
-      : `You are not at the assigned job location. Device location is ${Math.round(distance)} m away; allowed radius is ${radius} m.`,
-    distance,
-    radius,
-    siteLat,
-    siteLng,
+    latitude: data.latitude ?? null,
+    longitude: data.longitude ?? null,
+    accuracyMeters: data.accuracy_meters ?? null,
+    acquiredAt: data.acquired_at ? new Date(data.acquired_at) : null,
+    permissionPrecision: data.permission_precision ?? null,
+    mocked: data.mocked ?? null,
+    source: data.location_source ?? null,
+    acquisitionDurationMs: data.acquisition_duration_ms ?? null,
+    contractVersion: data.location_contract_version === 'v2' ? 'v2' : 'legacy',
+  };
+}
+
+async function geofenceDetails(params: {
+  job: {
+    site?: {
+      latitude?: Prisma.Decimal | number | string | null;
+      longitude?: Prisma.Decimal | number | string | null;
+      locationVerificationStatus?: string | null;
+    } | null;
+  };
+  data: LocationInput;
+}): Promise<LocationValidationResult> {
+  const policy = await getAttendanceLocationPolicy();
+  const details = validateAttendanceLocation({ evidence: locationEvidence(params.data), policy, site: params.job.site });
+  if (env.locationCaptureEnabled) return details;
+  return {
+    ...details,
+    ok: true,
+    code: 'LOCATION_LEGACY_ACCEPTED',
+    status: 'legacy_accepted',
+    reason: null,
+    reviewAvailable: false,
   };
 }
 
@@ -284,17 +292,15 @@ async function enforceGeofence(params: {
     employerUserId?: string | null;
     companyId?: string | null;
     siteId?: string | null;
-    site?: { latitude?: Prisma.Decimal | number | string | null; longitude?: Prisma.Decimal | number | string | null } | null;
+    site?: { latitude?: Prisma.Decimal | number | string | null; longitude?: Prisma.Decimal | number | string | null; locationVerificationStatus?: string | null } | null;
     company?: { registeredAddress?: string | null; billingAddress?: string | null; city?: string | null; state?: string | null; pincode?: string | null } | null;
   };
   attemptType: 'check_in' | 'check_out';
-  latitude?: number | null;
-  longitude?: number | null;
-}) {
-  if (!env.locationCaptureEnabled) return;
-
+  data: LocationInput;
+}): Promise<LocationValidationResult> {
   const targetAddress = siteAddress(params.job);
-  const details = geofenceDetails(params);
+  const details = await geofenceDetails({ job: params.job, data: params.data });
+  const evidence = locationEvidence(params.data);
 
   const createReviewAttempt = async (reason: string, distance: number | null) => {
     try {
@@ -307,12 +313,20 @@ async function enforceGeofence(params: {
           siteId: params.job.siteId ?? null,
           attemptType: params.attemptType,
           status: 'blocked',
-          deviceLatitude: params.latitude ?? null,
-          deviceLongitude: params.longitude ?? null,
-          siteLatitude: details.siteLat,
-          siteLongitude: details.siteLng,
+          deviceLatitude: evidence.latitude ?? null,
+          deviceLongitude: evidence.longitude ?? null,
+          accuracyMeters: evidence.accuracyMeters ?? null,
+          acquiredAt: evidence.acquiredAt ?? null,
+          permissionPrecision: evidence.permissionPrecision ?? null,
+          mocked: evidence.mocked ?? null,
+          locationSource: evidence.source ?? null,
+          acquisitionDurationMs: evidence.acquisitionDurationMs ?? null,
+          validationCode: details.code,
+          policyVersion: details.policyVersion,
+          siteLatitude: details.siteLatitude,
+          siteLongitude: details.siteLongitude,
           distanceMeters: distance == null ? null : new Prisma.Decimal(distance.toFixed(2)),
-          radiusMeters: details.radius,
+          radiusMeters: details.radiusMeters,
           reason,
         },
       });
@@ -327,10 +341,10 @@ async function enforceGeofence(params: {
         jobTitle: params.job.title,
         targetAddress,
         attemptType: params.attemptType,
-        latitude: params.latitude,
-        longitude: params.longitude,
+        latitude: evidence.latitude,
+        longitude: evidence.longitude,
         distance,
-        radius: details.radius,
+        radius: details.radiusMeters,
         reason,
       });
     } catch (error) {
@@ -340,22 +354,33 @@ async function enforceGeofence(params: {
 
   if (!details.ok) {
     const reason = details.reason ?? 'Device location is outside the assigned job location.';
-    await createReviewAttempt(reason, details.distance);
+    await createReviewAttempt(reason, details.distanceMeters);
     throw new HttpError(422, reason, {
+      code: details.code,
       attendance_location_error: {
-        request_attendance_available: true,
+        code: details.code,
+        validation_status: details.status,
+        request_attendance_available: details.reviewAvailable,
         attempt_type: params.attemptType,
         job_id: params.job.id,
-        device_latitude: params.latitude ?? null,
-        device_longitude: params.longitude ?? null,
-        site_latitude: details.siteLat,
-        site_longitude: details.siteLng,
-        distance_meters: details.distance == null ? null : Math.round(details.distance),
-        radius_meters: details.radius,
+        device_latitude: evidence.latitude ?? null,
+        device_longitude: evidence.longitude ?? null,
+        accuracy_meters: evidence.accuracyMeters ?? null,
+        acquired_at: evidence.acquiredAt?.toISOString() ?? null,
+        permission_precision: evidence.permissionPrecision ?? null,
+        mocked: evidence.mocked ?? null,
+        site_latitude: details.siteLatitude,
+        site_longitude: details.siteLongitude,
+        distance_meters: details.distanceMeters == null ? null : Math.round(details.distanceMeters),
+        radius_meters: details.radiusMeters,
+        uncertainty_min_meters: details.uncertaintyMinMeters,
+        uncertainty_max_meters: details.uncertaintyMaxMeters,
+        policy_version: details.policyVersion,
         reason,
       },
     });
   }
+  return details;
 }
 
 const historicalSchema = z.object({
@@ -544,8 +569,8 @@ export async function checkIn(req: Request, res: Response) {
 
     const jobWithLocation = await prisma.jobPost.findUnique({ where: { id: job.id }, include: { site: true, company: true } });
     if (!jobWithLocation) throw new HttpError(422, 'Assigned job was not found.');
-    await enforceGeofence({ guardId, job: jobWithLocation, attemptType: 'check_in', latitude: data.latitude, longitude: data.longitude });
-    const geo = geofenceDetails({ job: jobWithLocation, latitude: data.latitude, longitude: data.longitude });
+    const geo = await enforceGeofence({ guardId, job: jobWithLocation, attemptType: 'check_in', data });
+    const evidence = locationEvidence(data);
 
     const inTime = new Date();
     const record = await prisma.attendanceRecord.create({
@@ -560,6 +585,19 @@ export async function checkIn(req: Request, res: Response) {
         checkInLatitude: data.latitude ?? null,
         checkInLongitude: data.longitude ?? null,
         checkInLocationName: data.location_name?.trim() || null,
+        checkInAccuracyMeters: evidence.accuracyMeters ?? null,
+        checkInAcquiredAt: evidence.acquiredAt ?? null,
+        checkInPermissionPrecision: evidence.permissionPrecision ?? null,
+        checkInMocked: evidence.mocked ?? null,
+        checkInLocationSource: evidence.source ?? null,
+        checkInAcquisitionDurationMs: evidence.acquisitionDurationMs ?? null,
+        checkInLocationValidationStatus: geo.status,
+        checkInLocationValidationCode: geo.code,
+        checkInSiteLatitude: geo.siteLatitude,
+        checkInSiteLongitude: geo.siteLongitude,
+        checkInDistanceMeters: geo.distanceMeters,
+        checkInRadiusMeters: geo.radiusMeters,
+        locationPolicyVersion: geo.policyVersion,
         entryMode: env.locationCaptureEnabled ? 'live' : 'live_location_disabled',
         status: 'pending_verification',
         guardRemarks: data.guard_remarks ?? null,
@@ -581,10 +619,22 @@ export async function checkIn(req: Request, res: Response) {
       deviceLatitude: data.latitude,
       deviceLongitude: data.longitude,
       deviceLocationName: data.location_name?.trim() || null,
-      siteLatitude: geo.siteLat,
-      siteLongitude: geo.siteLng,
-      distanceMeters: geo.distance,
-      radiusMeters: geo.radius,
+      siteLatitude: geo.siteLatitude,
+      siteLongitude: geo.siteLongitude,
+      distanceMeters: geo.distanceMeters,
+      radiusMeters: geo.radiusMeters,
+      metadata: {
+        accuracy_meters: evidence.accuracyMeters ?? null,
+        acquired_at: evidence.acquiredAt?.toISOString() ?? null,
+        permission_precision: evidence.permissionPrecision ?? null,
+        mocked: evidence.mocked ?? null,
+        location_source: evidence.source ?? null,
+        acquisition_duration_ms: evidence.acquisitionDurationMs ?? null,
+        validation_code: geo.code,
+        validation_status: geo.status,
+        policy_version: geo.policyVersion,
+        app_version: data.app_version ?? null,
+      },
       requestContext: requestAuditContext(req),
     });
 
@@ -617,8 +667,8 @@ export async function checkOut(req: Request, res: Response) {
     if (!record.jobId || !record.job) throw new HttpError(422, 'Attendance is not linked to a job location.');
     const jobWithLocation = await prisma.jobPost.findUnique({ where: { id: record.jobId }, include: { site: true, company: true } });
     if (!jobWithLocation) throw new HttpError(422, 'Assigned job was not found.');
-    await enforceGeofence({ guardId: record.guardUserId, job: jobWithLocation, attemptType: 'check_out', latitude: data.latitude, longitude: data.longitude });
-    const geo = geofenceDetails({ job: jobWithLocation, latitude: data.latitude, longitude: data.longitude });
+    const geo = await enforceGeofence({ guardId: record.guardUserId, job: jobWithLocation, attemptType: 'check_out', data });
+    const evidence = locationEvidence(data);
 
     const outTime = new Date();
     const totalHours = record.inTime
@@ -633,6 +683,19 @@ export async function checkOut(req: Request, res: Response) {
         checkOutLatitude: data.latitude ?? null,
         checkOutLongitude: data.longitude ?? null,
         checkOutLocationName: data.location_name?.trim() || null,
+        checkOutAccuracyMeters: evidence.accuracyMeters ?? null,
+        checkOutAcquiredAt: evidence.acquiredAt ?? null,
+        checkOutPermissionPrecision: evidence.permissionPrecision ?? null,
+        checkOutMocked: evidence.mocked ?? null,
+        checkOutLocationSource: evidence.source ?? null,
+        checkOutAcquisitionDurationMs: evidence.acquisitionDurationMs ?? null,
+        checkOutLocationValidationStatus: geo.status,
+        checkOutLocationValidationCode: geo.code,
+        checkOutSiteLatitude: geo.siteLatitude,
+        checkOutSiteLongitude: geo.siteLongitude,
+        checkOutDistanceMeters: geo.distanceMeters,
+        checkOutRadiusMeters: geo.radiusMeters,
+        locationPolicyVersion: geo.policyVersion,
         checkoutMethod: 'associate',
         guardRemarks: data.guard_remarks ?? record.guardRemarks,
       },
@@ -652,10 +715,22 @@ export async function checkOut(req: Request, res: Response) {
       deviceLatitude: data.latitude,
       deviceLongitude: data.longitude,
       deviceLocationName: data.location_name?.trim() || null,
-      siteLatitude: geo.siteLat,
-      siteLongitude: geo.siteLng,
-      distanceMeters: geo.distance,
-      radiusMeters: geo.radius,
+      siteLatitude: geo.siteLatitude,
+      siteLongitude: geo.siteLongitude,
+      distanceMeters: geo.distanceMeters,
+      radiusMeters: geo.radiusMeters,
+      metadata: {
+        accuracy_meters: evidence.accuracyMeters ?? null,
+        acquired_at: evidence.acquiredAt?.toISOString() ?? null,
+        permission_precision: evidence.permissionPrecision ?? null,
+        mocked: evidence.mocked ?? null,
+        location_source: evidence.source ?? null,
+        acquisition_duration_ms: evidence.acquisitionDurationMs ?? null,
+        validation_code: geo.code,
+        validation_status: geo.status,
+        policy_version: geo.policyVersion,
+        app_version: data.app_version ?? null,
+      },
       requestContext: requestAuditContext(req),
     });
 
@@ -692,7 +767,8 @@ export async function requestAttendanceException(req: Request, res: Response) {
     const assigned = await assignedJob(guardId, jobId, today);
     const jobWithLocation = await prisma.jobPost.findUnique({ where: { id: assigned.id }, include: { site: true, company: true } });
     if (!jobWithLocation) throw new HttpError(422, 'Assigned job was not found.');
-    const geo = geofenceDetails({ job: jobWithLocation, latitude: data.latitude, longitude: data.longitude });
+    const geo = await geofenceDetails({ job: jobWithLocation, data });
+    const evidence = locationEvidence(data);
     if (geo.ok) {
       throw new HttpError(422, 'You are within the assigned job location. Please mark normal attendance instead of requesting an exception.');
     }
@@ -723,10 +799,18 @@ export async function requestAttendanceException(req: Request, res: Response) {
         deviceLatitude: data.latitude ?? null,
         deviceLongitude: data.longitude ?? null,
         deviceLocationName: data.location_name?.trim() || null,
-        siteLatitude: geo.siteLat,
-        siteLongitude: geo.siteLng,
-        distanceMeters: geo.distance == null ? null : new Prisma.Decimal(geo.distance.toFixed(2)),
-        radiusMeters: geo.radius,
+        accuracyMeters: evidence.accuracyMeters ?? null,
+        acquiredAt: evidence.acquiredAt ?? null,
+        permissionPrecision: evidence.permissionPrecision ?? null,
+        mocked: evidence.mocked ?? null,
+        locationSource: evidence.source ?? null,
+        acquisitionDurationMs: evidence.acquisitionDurationMs ?? null,
+        validationCode: geo.code,
+        policyVersion: geo.policyVersion,
+        siteLatitude: geo.siteLatitude,
+        siteLongitude: geo.siteLongitude,
+        distanceMeters: geo.distanceMeters == null ? null : new Prisma.Decimal(geo.distanceMeters.toFixed(2)),
+        radiusMeters: geo.radiusMeters,
         failureReason: geo.reason,
       },
       include: { job: { include: { company: true, site: true } } },
@@ -745,12 +829,24 @@ export async function requestAttendanceException(req: Request, res: Response) {
       deviceLatitude: data.latitude,
       deviceLongitude: data.longitude,
       deviceLocationName: data.location_name?.trim() || null,
-      siteLatitude: geo.siteLat,
-      siteLongitude: geo.siteLng,
-      distanceMeters: geo.distance,
-      radiusMeters: geo.radius,
+      siteLatitude: geo.siteLatitude,
+      siteLongitude: geo.siteLongitude,
+      distanceMeters: geo.distanceMeters,
+      radiusMeters: geo.radiusMeters,
       remarks: data.message,
-      metadata: { request_type: data.request_type, failure_reason: geo.reason },
+      metadata: {
+        request_type: data.request_type,
+        failure_reason: geo.reason,
+        validation_code: geo.code,
+        policy_version: geo.policyVersion,
+        accuracy_meters: evidence.accuracyMeters ?? null,
+        acquired_at: evidence.acquiredAt?.toISOString() ?? null,
+        permission_precision: evidence.permissionPrecision ?? null,
+        mocked: evidence.mocked ?? null,
+        location_source: evidence.source ?? null,
+        acquisition_duration_ms: evidence.acquisitionDurationMs ?? null,
+        app_version: data.app_version ?? null,
+      },
       requestContext: requestAuditContext(req),
     });
 
@@ -1201,6 +1297,20 @@ async function materializeExceptionAttendance(requestId: string, actorId: string
         checkOutLatitude: request.deviceLatitude,
         checkOutLongitude: request.deviceLongitude,
         checkOutLocationName: request.deviceLocationName,
+        checkOutAccuracyMeters: request.accuracyMeters,
+        checkOutAcquiredAt: request.acquiredAt,
+        checkOutPermissionPrecision: request.permissionPrecision,
+        checkOutMocked: request.mocked,
+        checkOutLocationSource: request.locationSource,
+        checkOutAcquisitionDurationMs: request.acquisitionDurationMs,
+        checkOutLocationValidationStatus: 'exception_approved',
+        checkOutLocationValidationCode: request.validationCode,
+        checkOutSiteLatitude: request.siteLatitude,
+        checkOutSiteLongitude: request.siteLongitude,
+        checkOutDistanceMeters: request.distanceMeters,
+        checkOutRadiusMeters: request.radiusMeters,
+        locationPolicyVersion: request.policyVersion,
+        attendanceExceptionId: request.id,
         checkoutMethod: 'exception_request',
         status: 'pending_verification',
         guardRemarks: request.message,
@@ -1233,6 +1343,20 @@ async function materializeExceptionAttendance(requestId: string, actorId: string
     checkInLatitude: request.deviceLatitude,
     checkInLongitude: request.deviceLongitude,
     checkInLocationName: request.deviceLocationName,
+    checkInAccuracyMeters: request.accuracyMeters,
+    checkInAcquiredAt: request.acquiredAt,
+    checkInPermissionPrecision: request.permissionPrecision,
+    checkInMocked: request.mocked,
+    checkInLocationSource: request.locationSource,
+    checkInAcquisitionDurationMs: request.acquisitionDurationMs,
+    checkInLocationValidationStatus: 'exception_approved',
+    checkInLocationValidationCode: request.validationCode,
+    checkInSiteLatitude: request.siteLatitude,
+    checkInSiteLongitude: request.siteLongitude,
+    checkInDistanceMeters: request.distanceMeters,
+    checkInRadiusMeters: request.radiusMeters,
+    locationPolicyVersion: request.policyVersion,
+    attendanceExceptionId: request.id,
     entryMode: 'exception_request',
     checkoutMethod: 'exception_request',
     status: 'pending_verification',
@@ -1286,10 +1410,26 @@ export async function decideExceptionRequest(req: Request, res: Response) {
   if (!request) throw new HttpError(404, 'Attendance request not found.');
   if (request.employerUserId !== req.user!.id) throw new HttpError(403, 'Forbidden.');
   if (request.status !== 'pending') throw new HttpError(422, 'This attendance request has already been decided.');
-  if (data.status === 'rejected' && !data.employer_remarks?.trim()) {
-    throw new HttpError(422, 'Reason is required when rejecting an attendance request.');
-  }
 
+  // Recovery path: settlement and request finalisation are separate legacy
+  // operations. The unique exception reference prevents a retry from creating
+  // another attendance/payment if the first response was interrupted after
+  // attendance approval but before the request status was persisted.
+  const recoveredAttendance = await prisma.attendanceRecord.findUnique({ where: { attendanceExceptionId: request.id } });
+  if (recoveredAttendance && ['approved', 'verified'].includes(recoveredAttendance.status)) {
+    const recovered = await exceptionRequests.update({
+      where: { id: request.id },
+      data: {
+        status: 'approved',
+        attendanceRecordId: recoveredAttendance.id,
+        employerRemarks: data.employer_remarks.trim(),
+        decidedAt: new Date(),
+        decidedBy: req.user!.id,
+      },
+      include: { job: { include: { company: true, site: true } } },
+    });
+    return res.json(snakeKeys(recovered));
+  }
   if (data.status === 'rejected') {
     let rejected: Awaited<ReturnType<typeof exceptionRequests.update>>;
     try {
@@ -1297,7 +1437,7 @@ export async function decideExceptionRequest(req: Request, res: Response) {
         where: { id: request.id },
         data: {
           status: 'rejected',
-          employerRemarks: data.employer_remarks!.trim(),
+          employerRemarks: data.employer_remarks.trim(),
           decidedAt: new Date(),
           decidedBy: req.user!.id,
         },
@@ -1325,14 +1465,14 @@ export async function decideExceptionRequest(req: Request, res: Response) {
       siteLongitude: request.siteLongitude,
       distanceMeters: request.distanceMeters,
       radiusMeters: request.radiusMeters,
-      remarks: data.employer_remarks!.trim(),
+      remarks: data.employer_remarks.trim(),
       requestContext: requestAuditContext(req),
     });
     await prisma.notification.create({
       data: {
         userId: request.guardUserId,
         title: 'Attendance request rejected',
-        message: data.employer_remarks!.trim(),
+        message: data.employer_remarks.trim(),
         type: 'attendance_exception',
       },
     });
@@ -1342,7 +1482,7 @@ export async function decideExceptionRequest(req: Request, res: Response) {
   const recordId = await materializeExceptionAttendance(request.id, req.user!.id);
   await decideAttendance(recordId, req.user!.id, 'employer', {
     status: 'approved',
-    employer_remarks: data.employer_remarks?.trim() || 'Approved attendance exception request.',
+    employer_remarks: data.employer_remarks.trim(),
   }, requestAuditContext(req));
   let approved: Awaited<ReturnType<typeof exceptionRequests.update>>;
   try {
@@ -1351,7 +1491,7 @@ export async function decideExceptionRequest(req: Request, res: Response) {
       data: {
         status: 'approved',
         attendanceRecordId: recordId,
-        employerRemarks: data.employer_remarks?.trim() || 'Approved attendance exception request.',
+        employerRemarks: data.employer_remarks.trim(),
         decidedAt: new Date(),
         decidedBy: req.user!.id,
       },
@@ -1380,7 +1520,7 @@ export async function decideExceptionRequest(req: Request, res: Response) {
     siteLongitude: request.siteLongitude,
     distanceMeters: request.distanceMeters,
     radiusMeters: request.radiusMeters,
-    remarks: data.employer_remarks?.trim() || null,
+    remarks: data.employer_remarks.trim(),
     requestContext: requestAuditContext(req),
   });
   return res.json(snakeKeys(approved));

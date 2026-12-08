@@ -29,6 +29,7 @@ import * as lwf from '../controllers/lwfController';
 import * as minimumWage from '../controllers/minimumWageController';
 import * as dashboardTransactions from '../controllers/dashboardTransactionController';
 import * as associateProfile from '../controllers/associateProfileController';
+import * as attendanceLocationSettings from '../controllers/attendanceLocationSettingsController';
 
 const router = Router();
 const brandUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -63,6 +64,9 @@ router.post('/admin/guards/:guard/agreement/:agreement/supersede', asyncHandler(
 
 router.get('/admin/reports/counts', asyncHandler(report.adminCounts));
 router.get('/admin/dashboard/transactions', asyncHandler(dashboardTransactions.index));
+router.get('/admin/settings/attendance-location', asyncHandler(attendanceLocationSettings.show));
+router.patch('/admin/settings/attendance-location', asyncHandler(attendanceLocationSettings.update));
+router.get('/admin/settings/attendance-location/audits', asyncHandler(attendanceLocationSettings.audits));
 router.get('/admin/reports/analytics', asyncHandler(adminReport.analytics));
 router.get('/admin/attendance', asyncHandler(adminReport.attendance));
 router.patch('/admin/attendance/:record/status', asyncHandler(attendance.adminUpdateStatus));

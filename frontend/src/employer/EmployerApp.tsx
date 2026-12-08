@@ -13,7 +13,8 @@ import {
 import NotificationBell from '../components/NotificationBell';
 import GranviaLogo from '../components/GranviaLogo';
 import LocationPicker from '../components/map/LocationPicker';
-import { geocodeAddressWithGoogle } from '../components/map/google/googleGeocoding';
+import type { AddressSuggestion } from '../components/map/google/googleGeocoding';
+import { resolveLocationName, searchSiteAddresses } from '../services/geocodingService';
 import CityStateSelect from '../components/CityStateSelect';
 import MobileChrome from '../universal-mobile/MobileChrome';
 import { useAuth } from '../hooks/useAuth';
@@ -32,7 +33,7 @@ import {
   listAgreements, createAgreement, updateAgreement,
 } from '../services/hiringService';
 import { listCompanyDocuments, createDocumentRecord, updateDocumentRecord, deleteDocumentRecord } from '../services/documentService';
-import { distanceKm } from '../lib/geoUtils';
+import { distanceKm, getCurrentPositionResult } from '../lib/geoUtils';
 import { getAadhaarStatus } from '../services/aadhaarVerificationService';
 import { getErrorMessage, getValidationErrors, type ValidationErrors } from '../services/apiErrors';
 import { AssociateTypeOption, listActiveAssociateTypes } from '../services/associateTypeService';
@@ -1135,6 +1136,9 @@ type SiteFormState = {
   site_name: string; site_type: string; address: string; city: string; state: string;
   pincode: string; contact_person: string; contact_mobile: string;
   latitude: string; longitude: string; shift_details: string; notes: string; status: string;
+  location_confirmed: boolean; coordinate_source: 'address_search' | 'map_pin' | 'current_location' | 'manual_coordinates';
+  resolved_address: string; locality: string; subdistrict: string; district: string;
+  location_change_reason: string;
 };
 
 function validateSiteForm(form: SiteFormState): ValidationErrors {
@@ -1157,6 +1161,8 @@ function validateSiteForm(form: SiteFormState): ValidationErrors {
   if (longitude !== null && (!Number.isFinite(longitude) || longitude < -180 || longitude > 180)) {
     errors.longitude = 'Longitude must be between -180 and 180.';
   }
+  if (latitude === null || longitude === null) errors.location_confirmed = 'Select and confirm the exact work-site pin.';
+  else if (!form.location_confirmed) errors.location_confirmed = 'Confirm the exact work-site pin before saving.';
   return errors;
 }
 
@@ -1241,80 +1247,97 @@ function SiteLocationSection({
   );
   const [geocoding, setGeocoding] = useState(false);
   const [geocodeMessage, setGeocodeMessage] = useState('');
-  const lastGeocodedQueryRef = useRef('');
+  const [addressSuggestions, setAddressSuggestions] = useState<AddressSuggestion[]>([]);
+  const addressSignature = [form.address, form.city, form.state, form.pincode].join('|');
+  const previousAddressSignature = useRef(addressSignature);
 
   const mapValue = form.latitude && form.longitude
     ? { lat: Number(form.latitude), lng: Number(form.longitude) }
     : null;
 
   useEffect(() => {
-    const query = [form.address, form.city, form.state, form.pincode, 'India']
-      .map(part => String(part ?? '').trim())
-      .filter(Boolean)
-      .join(', ');
+    if (previousAddressSignature.current === addressSignature) return;
+    previousAddressSignature.current = addressSignature;
+    setForm(current => current.location_confirmed ? { ...current, location_confirmed: false } : current);
+  }, [addressSignature, setForm]);
 
-    if (!form.address.trim() || query.length < 8) {
-      setGeocodeMessage('');
-      return;
+  const searchAddress = async () => {
+    const query = [form.address, form.city, form.state, form.pincode, 'India'].filter(Boolean).join(', ');
+    if (!form.address.trim()) return setGeocodeMessage('Enter a site address before searching.');
+    setGeocoding(true);
+    setGeocodeMessage('');
+    try {
+      const results = await searchSiteAddresses(query);
+      setAddressSuggestions(results);
+      if (!results.length) setGeocodeMessage('No matching address was found. Place the pin manually and confirm it.');
+    } catch {
+      setAddressSuggestions([]);
+      setGeocodeMessage('Address search is temporarily unavailable. Place the pin manually and confirm it.');
+    } finally {
+      setGeocoding(false);
     }
+  };
 
-    if (query === lastGeocodedQueryRef.current) return;
+  const useCurrentSiteLocation = async () => {
+    setGeocoding(true); setGeocodeMessage('Acquiring current location...');
+    try {
+      const result = await getCurrentPositionResult();
+      if (!result.position) return setGeocodeMessage('Current location is unavailable. Check device location settings or place the pin manually.');
+      const { lat, lng } = result.position;
+      setForm(current => ({ ...current, latitude: lat.toFixed(6), longitude: lng.toFixed(6), coordinate_source: 'current_location', location_confirmed: false }));
+      setLocSource('manual');
+      setGeocodeMessage('Review the current-location pin, then confirm the exact work-site position.');
+    } finally { setGeocoding(false); }
+  };
 
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      setGeocoding(true);
-      setGeocodeMessage('');
-      geocodeAddressWithGoogle(query)
-        .then(result => {
-          if (cancelled) return;
-          if (!result) {
-            setGeocodeMessage('Address not found on Google Maps. Click the map or enter coordinates.');
-            return;
-          }
-          lastGeocodedQueryRef.current = query;
-          setForm(current => ({
-            ...current,
-            latitude: result.lat.toFixed(6),
-            longitude: result.lng.toFixed(6),
-          }));
-          setLocSource('geocoded');
-          setGeocodeMessage('');
-        })
-        .catch(() => {
-          if (!cancelled) setGeocodeMessage('Google Maps could not locate this address. Click the map or enter coordinates.');
-        })
-        .finally(() => {
-          if (!cancelled) setGeocoding(false);
-        });
-    }, 700);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [form.address, form.city, form.state, form.pincode, setForm]);
+  const selectSuggestion = (suggestion: AddressSuggestion) => {
+    setForm(current => ({
+      ...current,
+      latitude: suggestion.position.lat.toFixed(6),
+      longitude: suggestion.position.lng.toFixed(6),
+      resolved_address: suggestion.formattedAddress,
+      locality: suggestion.locality ?? '',
+      subdistrict: suggestion.subdistrict ?? '',
+      district: suggestion.district ?? '',
+      coordinate_source: 'address_search',
+      location_confirmed: false,
+    }));
+    setLocSource('geocoded');
+    setAddressSuggestions([]);
+    setGeocodeMessage('Review the pin on the map, adjust if needed, then confirm the exact work-site position.');
+  };
 
   const handleMapChange = async ({ lat, lng }: { lat: number; lng: number }) => {
-    setForm(f => ({ ...f, latitude: lat.toFixed(6), longitude: lng.toFixed(6) }));
+    setForm(f => ({ ...f, latitude: lat.toFixed(6), longitude: lng.toFixed(6), coordinate_source: 'map_pin', location_confirmed: false }));
     setLocSource('manual');
     setGeocodeMessage('');
+    void resolveLocationName(lat, lng).then(result => {
+      if (!result) return;
+      setForm(current => ({ ...current, resolved_address: [result.address, result.city, result.state, result.pincode].filter(Boolean).join(', '), locality: result.locality ?? result.city ?? '', subdistrict: result.subdistrict ?? '', district: result.district ?? '' }));
+    });
   };
 
   const handleLatInput = (v: string) => {
-    setForm(f => ({ ...f, latitude: v }));
+    setForm(f => ({ ...f, latitude: v, coordinate_source: 'manual_coordinates', location_confirmed: false }));
     if (v && form.longitude) setLocSource('manual');
     setGeocodeMessage('');
   };
 
   const handleLngInput = (v: string) => {
-    setForm(f => ({ ...f, longitude: v }));
+    setForm(f => ({ ...f, longitude: v, coordinate_source: 'manual_coordinates', location_confirmed: false }));
     if (form.latitude && v) setLocSource('manual');
     setGeocodeMessage('');
   };
 
   const clearPin = () => {
-    setForm(f => ({ ...f, latitude: '', longitude: '' }));
+    setForm(f => ({ ...f, latitude: '', longitude: '', location_confirmed: false, resolved_address: '', locality: '', subdistrict: '', district: '' }));
     setLocSource(null);
+  };
+
+  const confirmPin = () => {
+    if (!mapValue || !Number.isFinite(mapValue.lat) || !Number.isFinite(mapValue.lng)) return setGeocodeMessage('Select the exact work-site pin first.');
+    setForm(current => ({ ...current, location_confirmed: true }));
+    setGeocodeMessage('Exact work-site position confirmed.');
   };
 
   return (
@@ -1325,6 +1348,24 @@ function SiteLocationSection({
         {mapValue && (
           <button onClick={clearPin} className="text-xs text-red-500 hover:underline">Clear pin</button>
         )}
+      </div>
+
+      <div className="rounded-xl border border-blue-100 bg-blue-50 p-3">
+        <div className="flex gap-2">
+          <button type="button" disabled={geocoding || !form.address.trim()} onClick={() => void searchAddress()} className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+            {geocoding ? 'Searching...' : 'Search address'}
+          </button>
+          <button type="button" disabled={geocoding} onClick={() => void useCurrentSiteLocation()} className="rounded-lg border border-blue-300 bg-white px-3 py-2 text-xs font-bold text-blue-800 disabled:opacity-50">Use current location</button>
+          <span className="self-center text-[11px] text-blue-800">Review the results; no search result is saved automatically.</span>
+        </div>
+        {addressSuggestions.length > 0 && <div className="mt-2 space-y-1">
+          {addressSuggestions.map(suggestion => (
+            <button key={`${suggestion.placeId}-${suggestion.position.lat}`} type="button" onClick={() => selectSuggestion(suggestion)} className="block w-full rounded-lg bg-white px-3 py-2 text-left text-xs text-slate-700 hover:bg-blue-100">
+              <span className="font-semibold">{suggestion.formattedAddress}</span>
+              {(suggestion.locality || suggestion.subdistrict || suggestion.district) && <span className="mt-0.5 block text-[10px] text-slate-500">{[suggestion.locality, suggestion.subdistrict, suggestion.district].filter(Boolean).join(' · ')}</span>}
+            </button>
+          ))}
+        </div>}
       </div>
 
       {/* Lat / Lng inputs */}
@@ -1373,6 +1414,8 @@ function SiteLocationSection({
         )}
       </div>
       {geocodeMessage && <p className="text-xs text-amber-700">{geocodeMessage}</p>}
+      {mapValue && <p className={`text-xs font-semibold ${form.location_confirmed ? 'text-green-700' : 'text-amber-700'}`}>{form.location_confirmed ? 'Exact work-site position confirmed.' : 'Confirmation required before this site can be saved.'}</p>}
+      {errors.location_confirmed && <p className="text-xs font-medium text-red-600">{errors.location_confirmed}</p>}
 
       {/* Map */}
       <div style={{ height: 280, borderRadius: 12, overflow: 'hidden', border: '1px solid #e2e8f0' }}>
@@ -1385,6 +1428,10 @@ function SiteLocationSection({
       <p className="text-xs text-gray-400">
         Click anywhere on the map to drop a pin · Drag the pin to adjust · Or type coordinates above
       </p>
+      {form.resolved_address && <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600"><span className="font-semibold">Resolved location:</span> {form.resolved_address}</p>}
+      <button type="button" disabled={!mapValue || form.location_confirmed} onClick={confirmPin} className="w-full rounded-xl bg-green-700 px-4 py-3 text-sm font-bold text-white disabled:bg-slate-300">
+        {form.location_confirmed ? 'Exact work-site position confirmed' : 'Confirm exact work-site position'}
+      </button>
     </div>
   );
 }
@@ -1410,6 +1457,7 @@ function SitesPage({ employer, company, onChanged }: { employer: EmployerInfo; c
     pincode: company.pincode ?? '', contact_person: employer.contactPersonName,
     contact_mobile: company.company_phone ?? employer.mobile,
     latitude: '', longitude: '', shift_details: '', notes: '', status: 'active',
+    location_confirmed: false, coordinate_source: 'map_pin', resolved_address: '', locality: '', subdistrict: '', district: '', location_change_reason: '',
   });
 
   const [form, setForm] = useState<SiteFormState>(blankForm);
@@ -1452,6 +1500,13 @@ function SitesPage({ employer, company, onChanged }: { employer: EmployerInfo; c
         shift_details: form.shift_details.trim(),
         notes: form.notes.trim(),
         status: 'active',
+        location_confirmed: form.location_confirmed,
+        coordinate_source: form.coordinate_source,
+        resolved_address: form.resolved_address || null,
+        locality: form.locality || null,
+        subdistrict: form.subdistrict || null,
+        district: form.district || null,
+        location_change_reason: form.location_change_reason || 'Initial site confirmation',
       });
       setForm(blankForm());
       await reloadSites();
@@ -1483,6 +1538,13 @@ function SitesPage({ employer, company, onChanged }: { employer: EmployerInfo; c
       shift_details:   site.shift_details ?? '',
       notes:           site.notes ?? '',
       status:          site.status ?? 'active',
+      location_confirmed: site.location_verification_status === 'verified',
+      coordinate_source: site.coordinate_source ?? 'map_pin',
+      resolved_address: site.resolved_address ?? '',
+      locality: site.locality ?? '',
+      subdistrict: site.subdistrict ?? '',
+      district: site.district ?? '',
+      location_change_reason: '',
     });
   };
 
@@ -1510,6 +1572,13 @@ function SitesPage({ employer, company, onChanged }: { employer: EmployerInfo; c
         longitude:      editForm.longitude ? Number(editForm.longitude) : null,
         shift_details:  editForm.shift_details.trim(),
         notes:          editForm.notes.trim(),
+        location_confirmed: editForm.location_confirmed,
+        coordinate_source: editForm.coordinate_source,
+        resolved_address: editForm.resolved_address || null,
+        locality: editForm.locality || null,
+        subdistrict: editForm.subdistrict || null,
+        district: editForm.district || null,
+        location_change_reason: editForm.location_change_reason || 'Employer confirmed site location',
       });
       setEditingSite(null);
       await reloadSites();
@@ -1656,6 +1725,9 @@ function SitesPage({ employer, company, onChanged }: { employer: EmployerInfo; c
                     ? `📍 ${Number(site.latitude).toFixed(4)}, ${Number(site.longitude).toFixed(4)}`
                     : <span className="text-amber-500">No coordinates</span>}
                 </div>
+                <div className={`mt-1 text-[10px] font-semibold ${site.location_verification_status === 'verified' ? 'text-green-700' : 'text-amber-700'}`}>
+                  {site.location_verification_status === 'verified' ? `Verified location · revision ${site.location_revision ?? 1}` : 'Location verification pending'}
+                </div>
               </Td>
               <Td>
                 {site.contact_person}
@@ -1777,6 +1849,7 @@ function JobFormPage({ employer: _employer, company, onSaved, onBack, onDeposit 
     pincode: company.pincode ?? '', contact_person: _employer.contactPersonName,
     contact_mobile: company.company_phone ?? _employer.mobile,
     latitude: '', longitude: '', shift_details: '', notes: '', status: 'active',
+    location_confirmed: false, coordinate_source: 'map_pin', resolved_address: '', locality: '', subdistrict: '', district: '', location_change_reason: '',
   });
   const [job, setJob] = useState({
     title: '', site_id: '', guards_required: '1', category: 'Associate', guard_type: '',
@@ -1838,6 +1911,13 @@ function JobFormPage({ employer: _employer, company, onSaved, onBack, onDeposit 
         shift_details: siteForm.shift_details.trim(),
         notes: siteForm.notes.trim(),
         status: 'active',
+        location_confirmed: siteForm.location_confirmed,
+        coordinate_source: siteForm.coordinate_source,
+        resolved_address: siteForm.resolved_address || null,
+        locality: siteForm.locality || null,
+        subdistrict: siteForm.subdistrict || null,
+        district: siteForm.district || null,
+        location_change_reason: 'Initial site confirmation',
       });
 
       const nextSites = await listCompanySites(company.id).then(data => (data ?? []).filter((s: any) => s.status === 'active'));
@@ -1847,6 +1927,7 @@ function JobFormPage({ employer: _employer, company, onSaved, onBack, onDeposit 
         pincode: company.pincode ?? '', contact_person: _employer.contactPersonName,
         contact_mobile: company.company_phone ?? _employer.mobile,
         latitude: '', longitude: '', shift_details: '', notes: '', status: 'active',
+        location_confirmed: false, coordinate_source: 'map_pin', resolved_address: '', locality: '', subdistrict: '', district: '', location_change_reason: '',
       });
       setJob(j => ({ ...j, site_id: created?.id ?? nextSites[0]?.id ?? j.site_id }));
       setSiteSuccessMessage(`${savedSiteName} was added and selected for this job.`);
@@ -2818,9 +2899,9 @@ function AttendanceGps({ lat, lng, fallback = '--' }: { lat: any; lng: any; fall
   );
 }
 
-function AttendanceLocation({ lat, lng, name, site, fallback = '--' }: { lat: any; lng: any; name?: string | null; site: any; fallback?: string }) {
-  const siteLat = site?.latitude == null ? null : Number(site.latitude);
-  const siteLng = site?.longitude == null ? null : Number(site.longitude);
+function AttendanceLocation({ lat, lng, name, site, siteLat: snapshotLat, siteLng: snapshotLng, accuracy, acquiredAt, validationStatus, fallback = '--' }: { lat: any; lng: any; name?: string | null; site: any; siteLat?: any; siteLng?: any; accuracy?: any; acquiredAt?: string | null; validationStatus?: string | null; fallback?: string }) {
+  const siteLat = snapshotLat != null ? Number(snapshotLat) : site?.latitude == null ? null : Number(site.latitude);
+  const siteLng = snapshotLng != null ? Number(snapshotLng) : site?.longitude == null ? null : Number(site.longitude);
   const currentLat = lat == null ? null : Number(lat);
   const currentLng = lng == null ? null : Number(lng);
   const distance = currentLat != null && currentLng != null && siteLat != null && siteLng != null
@@ -2831,6 +2912,9 @@ function AttendanceLocation({ lat, lng, name, site, fallback = '--' }: { lat: an
       <div className="text-[10px] font-semibold text-slate-500">Device: <AttendanceGps lat={lat} lng={lng} fallback={fallback} /></div>
       {name && <div className="max-w-48 text-[10px] leading-snug text-slate-600">{name}</div>}
       {distance != null && <div className="text-[10px] text-gray-600">{distance} m from site</div>}
+      {accuracy != null && <div className="text-[10px] text-gray-600">GPS accuracy: approximately {Math.round(Number(accuracy))} m</div>}
+      {validationStatus && <div className="text-[10px] font-medium text-slate-600">Verification: {String(validationStatus).replace(/_/g, ' ')}</div>}
+      {acquiredAt && <div className="text-[10px] text-gray-400">Acquired {new Date(acquiredAt).toLocaleString('en-IN', { hour12: true })}</div>}
       {siteLat != null && siteLng != null && <div className="text-[10px] text-gray-400">Site: <AttendanceGps lat={siteLat} lng={siteLng} /></div>}
     </div>
   );
@@ -2906,12 +2990,13 @@ function AttendancePage({ company, onChanged }: { company: any; onChanged: () =>
   const decideRequest = async (request: any, status: 'approved' | 'rejected') => {
     const remarks = window.prompt(status === 'approved' ? 'Approval remarks for this attendance request:' : 'Enter rejection reason for this attendance request:');
     if (remarks === null) return;
+    if (remarks.trim().length < 3) return showAttendanceError(new Error('Review remarks are required.'), 'Review remarks are required.');
     setBusyId(request.id);
     setError('');
     setFlashError(null);
     setNotice('');
     try {
-      await updateAttendanceRequestStatus(request.id, status, remarks);
+      await updateAttendanceRequestStatus(request.id, status, remarks.trim());
       await loadAttendanceReview();
       const message = status === 'approved'
         ? 'Attendance request approved and wallet settlement started.'
@@ -2983,6 +3068,9 @@ function AttendancePage({ company, onChanged }: { company: any; onChanged: () =>
                     <div>Site: <AttendanceGps lat={request.site_latitude} lng={request.site_longitude} fallback="Not set" /></div>
                     {request.device_location_name && <div className="md:col-span-2">{request.device_location_name}</div>}
                     {request.distance_meters != null && <div>{Math.round(Number(request.distance_meters))} m from site, allowed {request.radius_meters ?? '--'} m</div>}
+                    {request.accuracy_meters != null && <div>GPS accuracy: approximately {Math.round(Number(request.accuracy_meters))} m</div>}
+                    {request.acquired_at && <div>Acquired: {new Date(request.acquired_at).toLocaleString('en-IN', { hour12: true })}</div>}
+                    {request.validation_code && <div>Location result: {String(request.validation_code).replace(/_/g, ' ')}</div>}
                     {request.employer_remarks && <div className="md:col-span-2">Employer reason: {request.employer_remarks}</div>}
                   </div>
                   {request.status === 'pending' && (
@@ -3007,8 +3095,8 @@ function AttendancePage({ company, onChanged }: { company: any; onChanged: () =>
               <Td>{r.job_posts?.title}</Td>
               <Td>{attendanceDateLabel(r.attendance_date)}</Td>
               <Td>{r.in_time ? new Date(r.in_time).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '--'} / {r.out_time ? new Date(r.out_time).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '--'}</Td>
-              <Td><AttendanceLocation lat={r.check_in_latitude} lng={r.check_in_longitude} name={r.check_in_location_name} site={r.job_posts?.site} /></Td>
-              <Td><AttendanceLocation lat={r.check_out_latitude} lng={r.check_out_longitude} name={r.check_out_location_name} site={r.job_posts?.site} fallback={r.checkout_method === 'automatic' ? 'Auto checkout - unavailable' : '--'} /></Td>
+              <Td><AttendanceLocation lat={r.check_in_latitude} lng={r.check_in_longitude} name={r.check_in_location_name} site={r.job_posts?.site} siteLat={r.check_in_site_latitude} siteLng={r.check_in_site_longitude} accuracy={r.check_in_accuracy_meters} acquiredAt={r.check_in_acquired_at} validationStatus={r.check_in_location_validation_status} /></Td>
+              <Td><AttendanceLocation lat={r.check_out_latitude} lng={r.check_out_longitude} name={r.check_out_location_name} site={r.job_posts?.site} siteLat={r.check_out_site_latitude} siteLng={r.check_out_site_longitude} accuracy={r.check_out_accuracy_meters} acquiredAt={r.check_out_acquired_at} validationStatus={r.check_out_location_validation_status} fallback={r.checkout_method === 'automatic' ? 'Auto checkout - unavailable' : '--'} /></Td>
               <Td>{r.total_hours ?? '--'}</Td>
               <Td>
                 <div className="min-w-40 max-w-72 whitespace-pre-wrap break-words text-xs text-slate-700">
