@@ -91,7 +91,7 @@ async function buildOfferLetterPdf(applicationId: string): Promise<{ buffer: Buf
     );
     doc.moveDown();
     doc.text(
-      `You will be detailed & deputed at ${deputedAt} with effect from ${effectiveDate} and with compensation of Rs.${salary || '_________________'} CTC P.M.`,
+      `You will be detailed & deputed at ${deputedAt} with effect from ${effectiveDate} and with compensation of ${salary || '_________________'} GC CTC P.M.`,
       { align: 'justify', lineGap: 3 },
     );
     doc.moveDown();

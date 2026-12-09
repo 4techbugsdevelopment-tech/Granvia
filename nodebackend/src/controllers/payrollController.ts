@@ -155,7 +155,7 @@ export async function createPayment(req: Request, res: Response) {
       await tx.associateWallet.update({ where: { id: associateWallet.id }, data: { availableBalance: { increment: result.netPayable } } });
     }
     const completed = await tx.payrollPayment.update({ where: { id: payment.id }, data: { status: 'completed', paymentMethod: 'employer_wallet', externalReference: `WALLET-${payment.id}`, paidAt: new Date() } });
-    await tx.notification.create({ data: { userId: result.guardUserId, title: `${periodFrequency} payout received`, message: `Rs ${Number(result.netPayable).toLocaleString('en-IN')} was credited for ${result.job.title}.`, type: 'payroll_payment' } });
+    await tx.notification.create({ data: { userId: result.guardUserId, title: `${periodFrequency} payout received`, message: `${Number(result.netPayable).toLocaleString('en-IN')} GC was credited for ${result.job.title}.`, type: 'payroll_payment' } });
     return { row: completed, created: true };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10000, timeout: 30000 });
   return res.status(outcome.created ? 201 : 200).json(snakeKeys(outcome.row));

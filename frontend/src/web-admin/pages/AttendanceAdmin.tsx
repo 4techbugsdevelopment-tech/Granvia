@@ -197,7 +197,7 @@ export default function AttendanceAdmin() {
                 <td className="px-4 py-3.5 text-sm">
                   {r.settlement ? (
                     <div>
-                      <div className="font-bold text-gray-900">Rs {Number(r.settlement.amount).toLocaleString('en-IN')}</div>
+                      <div className="font-bold text-gray-900">{Number(r.settlement.amount).toLocaleString('en-IN')} GC</div>
                       <div className="text-xs text-blue-700 capitalize">{r.settlement.payment_status}</div>
                     </div>
                   ) : <span className="text-xs text-gray-400">Not settled</span>}

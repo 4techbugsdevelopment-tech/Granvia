@@ -19,7 +19,7 @@ import {
 import { AssociateTypeOption, listActiveAssociateTypes } from '../services/associateTypeService';
 
 type SalesPage = 'dashboard' | 'clients' | 'jobs' | 'discounts' | 'manpower' | 'reports';
-const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+const inr = (n: number) => `${n.toLocaleString('en-IN')} GC`;
 
 // `master: true` → entry / creation actions shown in the top-left drawer on mobile.
 const NAV: { id: SalesPage; label: string; icon: React.ReactNode; master?: boolean }[] = [
@@ -139,7 +139,7 @@ function ClientsPage() {
         {detailLoading || !detail ? <Loading /> : (
           <>
             <div className="grid grid-cols-2 gap-3 mb-5">
-              {[['Mobile', detail.client.mobile ?? '—'], ['Billing', detail.client.billing_status], ['Base Rate', detail.client.base_hourly_rate ? `₹${detail.client.base_hourly_rate}/hr` : '—'], ['Sites', String(detail.sites.length)]].map(([l, v]) => (
+              {[['Mobile', detail.client.mobile ?? '—'], ['Billing', detail.client.billing_status], ['Base Rate', detail.client.base_hourly_rate ? `${detail.client.base_hourly_rate} GC/hr` : '—'], ['Sites', String(detail.sites.length)]].map(([l, v]) => (
                 <div key={l} className="rounded-xl p-3" style={{ background: '#faf8f6', border: '1px solid #f1ece8' }}>
                   <div className="text-[11px] uppercase tracking-wide" style={{ color: 'rgba(75,46,42,0.55)' }}>{l}</div>
                   <div className="text-sm font-semibold mt-0.5" style={{ color: NAVY }}>{v}</div>
@@ -455,7 +455,7 @@ function DiscountsPage() {
         </div>
         <div className="mb-4">
           <label className="block text-xs font-semibold mb-1.5" style={{ color: BROWN }}>
-            Discount {form.type === 'percentage' ? `— ${form.value}%` : `— ₹${form.value}`}
+            Discount {form.type === 'percentage' ? `— ${form.value}%` : `— ${form.value} GC`}
           </label>
           <input type="range" min={0} max={form.type === 'percentage' ? 100 : baseRate} value={form.value}
             onChange={e => setForm(f => ({ ...f, value: Number(e.target.value) }))} className="w-full" style={{ accentColor: BURGUNDY }} />

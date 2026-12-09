@@ -93,7 +93,7 @@ export default function AcceptedJobsScreen() {
                   {appJob.shift_type && <span className="flex items-center gap-1"><Clock size={10} />{appJob.shift_type} Shift</span>}
                   {appJob.salary_amount && (
                     <span className="font-bold" style={{ color: '#166534' }}>
-                      ₹{appJob.salary_amount}/{appJob.payment_type === 'Monthly' ? 'mo' : 'day'}
+                      {appJob.salary_amount} GC/{appJob.payment_type === 'Monthly' ? 'mo' : 'day'}
                     </span>
                   )}
                 </div>

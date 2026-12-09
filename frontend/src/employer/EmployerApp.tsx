@@ -33,7 +33,13 @@ import {
   listAgreements, createAgreement, updateAgreement,
 } from '../services/hiringService';
 import { listCompanyDocuments, createDocumentRecord, updateDocumentRecord, deleteDocumentRecord } from '../services/documentService';
-import { distanceKm, getCurrentPositionResult } from '../lib/geoUtils';
+import {
+  distanceKm,
+  getCurrentPositionResult,
+  requestNativeAppSettings,
+  requestNativeLocationSettings,
+  type LocationFailureReason,
+} from '../lib/geoUtils';
 import { getAadhaarStatus } from '../services/aadhaarVerificationService';
 import { getErrorMessage, getValidationErrors, type ValidationErrors } from '../services/apiErrors';
 import { AssociateTypeOption, listActiveAssociateTypes } from '../services/associateTypeService';
@@ -577,7 +583,7 @@ function EmployerDashboard({ employer, company, companies, onNavigate }: { emplo
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-lg font-bold text-gray-900">Deposit required</h3>
-                <p className="mt-2 text-sm text-gray-600">Your deposited wallet balance is below Rs 10,000. Please deposit at least Rs 10,000 to post jobs. Super Admin credit is separate and does not count for this requirement.</p>
+                <p className="mt-2 text-sm text-gray-600">Your deposited wallet balance is below 10,000 GC. Please deposit at least 10,000 GC to post jobs. Super Admin credit is separate and does not count for this requirement.</p>
               </div>
               <button onClick={() => setShowDepositAlert(false)} className="grid h-8 w-8 place-items-center rounded-full bg-gray-100 text-gray-500"><X size={16} /></button>
             </div>
@@ -1141,6 +1147,12 @@ type SiteFormState = {
   location_change_reason: string;
 };
 
+type SiteLocationPrompt = {
+  kind: 'device_services' | 'app_permission';
+  title: string;
+  message: string;
+};
+
 function validateSiteForm(form: SiteFormState): ValidationErrors {
   const errors: ValidationErrors = {};
   if (!form.site_name.trim()) errors.site_name = 'Site name is required.';
@@ -1248,8 +1260,10 @@ function SiteLocationSection({
   const [geocoding, setGeocoding] = useState(false);
   const [geocodeMessage, setGeocodeMessage] = useState('');
   const [addressSuggestions, setAddressSuggestions] = useState<AddressSuggestion[]>([]);
+  const [locationPrompt, setLocationPrompt] = useState<SiteLocationPrompt | null>(null);
   const addressSignature = [form.address, form.city, form.state, form.pincode].join('|');
   const previousAddressSignature = useRef(addressSignature);
+  const nativeLocationBridgeAvailable = Boolean((window as Window & { __GRANVIA_APK__?: boolean }).__GRANVIA_APK__);
 
   const mapValue = form.latitude && form.longitude
     ? { lat: Number(form.latitude), lng: Number(form.longitude) }
@@ -1278,16 +1292,71 @@ function SiteLocationSection({
     }
   };
 
+  const locationPromptFor = (reason: LocationFailureReason | null): SiteLocationPrompt | null => {
+    if (reason === 'permission_denied' || reason === 'precise_required') {
+      return {
+        kind: 'app_permission',
+        title: 'Allow precise location',
+        message: 'Granvia needs Precise Location permission to use the device position for this work site. Enable the permission, then retry.',
+      };
+    }
+    if (reason === 'services_disabled' || reason === 'unavailable') {
+      return {
+        kind: 'device_services',
+        title: 'Enable device location',
+        message: 'Device Location/GPS is switched off or unavailable. Turn it on before using the current location for this work site.',
+      };
+    }
+    return null;
+  };
+
   const useCurrentSiteLocation = async () => {
     setGeocoding(true); setGeocodeMessage('Acquiring current location...');
     try {
       const result = await getCurrentPositionResult();
-      if (!result.position) return setGeocodeMessage('Current location is unavailable. Check device location settings or place the pin manually.');
+      if (!result.position) {
+        const prompt = locationPromptFor(result.error);
+        setLocationPrompt(prompt);
+        setGeocodeMessage(prompt
+          ? `${prompt.message} Current location cannot be used until this is enabled.`
+          : result.error === 'timeout'
+            ? 'Location acquisition timed out. Make sure device location is enabled, move to an open area, and retry.'
+            : 'Current location is unavailable. Check device location settings or place the pin manually.');
+        return;
+      }
       const { lat, lng } = result.position;
+      setLocationPrompt(null);
       setForm(current => ({ ...current, latitude: lat.toFixed(6), longitude: lng.toFixed(6), coordinate_source: 'current_location', location_confirmed: false }));
       setLocSource('manual');
       setGeocodeMessage('Review the current-location pin, then confirm the exact work-site position.');
     } finally { setGeocoding(false); }
+  };
+
+  const openLocationSettingsAndRetry = async () => {
+    if (!locationPrompt) return;
+    if (!nativeLocationBridgeAvailable) {
+      setGeocodeMessage('Turn on Location/GPS in your device settings and allow location access in the browser, then press Use current location again.');
+      setLocationPrompt(null);
+      return;
+    }
+
+    setGeocoding(true);
+    setGeocodeMessage(locationPrompt.kind === 'app_permission'
+      ? 'Waiting for Precise Location permission...'
+      : 'Waiting for device Location/GPS to be enabled...');
+    try {
+      const returnedFromSettings = locationPrompt.kind === 'app_permission'
+        ? await requestNativeAppSettings()
+        : await requestNativeLocationSettings();
+      setLocationPrompt(null);
+      if (!returnedFromSettings) {
+        setGeocodeMessage('Location was not enabled. Enable it to use the current device position, or place the site pin manually.');
+        return;
+      }
+    } finally {
+      setGeocoding(false);
+    }
+    await useCurrentSiteLocation();
   };
 
   const selectSuggestion = (suggestion: AddressSuggestion) => {
@@ -1416,6 +1485,41 @@ function SiteLocationSection({
       {geocodeMessage && <p className="text-xs text-amber-700">{geocodeMessage}</p>}
       {mapValue && <p className={`text-xs font-semibold ${form.location_confirmed ? 'text-green-700' : 'text-amber-700'}`}>{form.location_confirmed ? 'Exact work-site position confirmed.' : 'Confirmation required before this site can be saved.'}</p>}
       {errors.location_confirmed && <p className="text-xs font-medium text-red-600">{errors.location_confirmed}</p>}
+
+      {locationPrompt && (
+        <div className="fixed inset-0 z-[3000] grid place-items-center bg-slate-950/60 px-4" role="presentation">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="site-location-required-title"
+            className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl"
+          >
+            <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-amber-100 text-amber-700">
+              <MapPin size={24} />
+            </div>
+            <h3 id="site-location-required-title" className="mt-3 text-center text-lg font-bold text-slate-900">{locationPrompt.title}</h3>
+            <p className="mt-2 text-center text-sm leading-6 text-slate-600">{locationPrompt.message}</p>
+            <button
+              type="button"
+              disabled={geocoding}
+              onClick={() => void openLocationSettingsAndRetry()}
+              className="mt-5 w-full rounded-xl bg-blue-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
+            >
+              {nativeLocationBridgeAvailable
+                ? locationPrompt.kind === 'app_permission' ? 'Open App Settings' : 'Open Location Settings'
+                : 'I will enable location'}
+            </button>
+            <button
+              type="button"
+              disabled={geocoding}
+              onClick={() => setLocationPrompt(null)}
+              className="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 disabled:opacity-50"
+            >
+              Cancel and place pin manually
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Map */}
       <div style={{ height: 280, borderRadius: 12, overflow: 'hidden', border: '1px solid #e2e8f0' }}>
@@ -1952,7 +2056,7 @@ function JobFormPage({ employer: _employer, company, onSaved, onBack, onDeposit 
       return;
     }
     if (!wallet || Number(wallet.deposit_balance ?? 0) < 10000) {
-      setJobError('Please deposit at least Rs 10,000 in your wallet before posting a job. Super Admin credit cannot be used for this minimum deposit requirement.');
+      setJobError('Please deposit at least 10,000 GC in your wallet before posting a job. Super Admin credit cannot be used for this minimum deposit requirement.');
       onDeposit();
       return;
     }
@@ -2054,7 +2158,7 @@ function JobFormPage({ employer: _employer, company, onSaved, onBack, onDeposit 
         <h2 className="text-xl font-bold text-gray-900 mb-4">Post New Job</h2>
         {Number(wallet?.deposit_balance ?? 0) < 10000 && (
           <div className="mb-4 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 sm:flex-row sm:items-center sm:justify-between">
-            <span>Deposited wallet balance is below Rs 10,000. Deposit is required before posting a job.</span>
+            <span>Deposited wallet balance is below 10,000 GC. Deposit is required before posting a job.</span>
             <button type="button" onClick={onDeposit} className="rounded-lg px-3 py-2 text-xs font-bold text-white" style={{ background: '#0f1e3c' }}>Deposit</button>
           </div>
         )}
@@ -2291,9 +2395,9 @@ function JobsPage({ employer: _employer, company, onChanged, onCreate, initialEd
               <Td>{associateTypeLabel(job.guard_type)}</Td>
               <Td>{job.guards_required}</Td>
               <Td>
-                ₹{job.salary_amount}
+                {job.salary_amount} GC
                 <div className="text-xs text-gray-400">Gross / {job.payment_type === 'Daily' ? 'Day' : job.payment_type === 'Weekly' ? 'Week' : job.payment_type}</div>
-                {job.salary_structure && <div className="text-xs text-gray-400">Net ₹{job.salary_structure.net_monthly} / {job.payment_type === 'Daily' ? 'day' : job.payment_type === 'Weekly' ? 'week' : 'month'}{job.payment_type === 'Monthly' ? ` · CTC ₹${job.salary_structure.annual_ctc}/yr` : ''}</div>}
+                {job.salary_structure && <div className="text-xs text-gray-400">Net {job.salary_structure.net_monthly} GC / {job.payment_type === 'Daily' ? 'day' : job.payment_type === 'Weekly' ? 'week' : 'month'}{job.payment_type === 'Monthly' ? ` · CTC ${job.salary_structure.annual_ctc} GC/yr` : ''}</div>}
               </Td>
               <Td>{job.shift_type}</Td>
               <Td>{statusBadge(job.status)}</Td>
@@ -2350,11 +2454,11 @@ function JobsPage({ employer: _employer, company, onChanged, onCreate, initialEd
                   [`Estimated Net ${viewingJob.payment_type}`, viewingJob.salary_structure.net_monthly],
                   [`${viewingJob.payment_type} Employer Cost`, viewingJob.salary_structure.employer_cost_monthly],
                   ...(viewingJob.payment_type === 'Monthly' ? [['Annual CTC', viewingJob.salary_structure.annual_ctc]] : []),
-                ].map(([label, value]) => <div key={label} className="rounded-xl bg-slate-900 p-3 text-white"><p className="text-xs text-slate-300">{label}</p><p className="mt-1 font-bold">₹{value}</p></div>)}
+                ].map(([label, value]) => <div key={label} className="rounded-xl bg-slate-900 p-3 text-white"><p className="text-xs text-slate-300">{label}</p><p className="mt-1 font-bold">{value} GC</p></div>)}
               </div>
-              <div className="mt-4 overflow-x-auto"><table className="min-w-full text-sm"><thead><tr className="border-b text-left text-gray-500"><th className="p-2">Component</th><th className="p-2">Category</th><th className="p-2">Calculation</th><th className="p-2 text-right">{viewingJob.payment_type}</th></tr></thead><tbody>{viewingJob.salary_structure.components.filter((row: any) => row.enabled).map((row: any) => <tr key={row.id ?? row.code} className="border-b"><td className="p-2 font-medium">{row.name}</td><td className="p-2 capitalize">{String(row.category).replace('_', ' ')}</td><td className="p-2">{row.calculation_type === 'percentage' ? `${row.percentage}% of ${String(row.percentage_basis).replaceAll('_', ' ')}` : 'Fixed'}</td><td className="p-2 text-right">₹{row.monthly_amount}</td></tr>)}</tbody></table></div>
-            </> : <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Historical salary record: gross ₹{viewingJob.salary_amount}. No component breakdown is stored for this job.</div>}
-            {viewingJob.minimum_wage_snapshots?.[0] && <div className={`mt-5 rounded-xl border p-4 text-sm ${viewingJob.minimum_wage_snapshots[0].compliance_status === 'COMPLIANT' ? 'border-green-200 bg-green-50 text-green-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}><h4 className="font-bold">Minimum Wage</h4><p className="mt-1">{String(viewingJob.minimum_wage_snapshots[0].compliance_status).replaceAll('_',' ')} · {String(viewingJob.minimum_wage_snapshots[0].resolution_status).replaceAll('_',' ')}{viewingJob.minimum_wage_snapshots[0].applied_wage_floor ? ` · Required ₹${viewingJob.minimum_wage_snapshots[0].applied_wage_floor}` : ''}{viewingJob.minimum_wage_snapshots[0].shortfall && Number(viewingJob.minimum_wage_snapshots[0].shortfall) > 0 ? ` · Shortfall ₹${viewingJob.minimum_wage_snapshots[0].shortfall}` : ''}</p></div>}
+              <div className="mt-4 overflow-x-auto"><table className="min-w-full text-sm"><thead><tr className="border-b text-left text-gray-500"><th className="p-2">Component</th><th className="p-2">Category</th><th className="p-2">Calculation</th><th className="p-2 text-right">{viewingJob.payment_type}</th></tr></thead><tbody>{viewingJob.salary_structure.components.filter((row: any) => row.enabled).map((row: any) => <tr key={row.id ?? row.code} className="border-b"><td className="p-2 font-medium">{row.name}</td><td className="p-2 capitalize">{String(row.category).replace('_', ' ')}</td><td className="p-2">{row.calculation_type === 'percentage' ? `${row.percentage}% of ${String(row.percentage_basis).replaceAll('_', ' ')}` : 'Fixed'}</td><td className="p-2 text-right">{row.monthly_amount} GC</td></tr>)}</tbody></table></div>
+            </> : <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Historical salary record: gross {viewingJob.salary_amount} GC. No component breakdown is stored for this job.</div>}
+            {viewingJob.minimum_wage_snapshots?.[0] && <div className={`mt-5 rounded-xl border p-4 text-sm ${viewingJob.minimum_wage_snapshots[0].compliance_status === 'COMPLIANT' ? 'border-green-200 bg-green-50 text-green-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}><h4 className="font-bold">Minimum Wage</h4><p className="mt-1">{String(viewingJob.minimum_wage_snapshots[0].compliance_status).replaceAll('_',' ')} · {String(viewingJob.minimum_wage_snapshots[0].resolution_status).replaceAll('_',' ')}{viewingJob.minimum_wage_snapshots[0].applied_wage_floor ? ` · Required ${viewingJob.minimum_wage_snapshots[0].applied_wage_floor} GC` : ''}{viewingJob.minimum_wage_snapshots[0].shortfall && Number(viewingJob.minimum_wage_snapshots[0].shortfall) > 0 ? ` · Shortfall ${viewingJob.minimum_wage_snapshots[0].shortfall} GC` : ''}</p></div>}
             {viewingJob.description && <div className="mt-5"><h4 className="font-bold text-gray-900">Description</h4><p className="mt-1 whitespace-pre-wrap text-sm text-gray-600">{viewingJob.description}</p></div>}
           </div>
         </div>
@@ -2842,7 +2946,7 @@ function AgreementsPage({ employer: _employer, company, onChanged }: { employer:
             <tr key={offer.id} className="border-b border-gray-50">
               <Td>{offer.guard_profiles?.full_name ?? 'Associate'}</Td>
               <Td>{offer.job_posts?.title}</Td>
-              <Td>Rs {offer.offered_salary}</Td>
+              <Td>{offer.offered_salary} GC</Td>
               <Td>{offer.shift_type}</Td>
               <Td>{statusBadge(offer.status)}</Td>
               <Td>
@@ -3200,7 +3304,7 @@ function PaymentsPage({ employer: _employer, company }: { employer: EmployerInfo
               <tr key={app.id} className="border-b border-gray-50">
                 <Td>{app.guard_profiles?.full_name ?? 'Associate'}</Td>
                 <Td>{app.job_posts?.title}</Td>
-                <Td>Rs {app.job_posts?.salary_amount ?? '--'}</Td>
+                <Td>{app.job_posts?.salary_amount == null ? '--' : `${app.job_posts.salary_amount} GC`}</Td>
                 <Td>
                   {frequencyManaged
                     ? <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-3 py-1 rounded-full">{configuredFrequency === 'daily' ? 'Settled from approved attendance' : `Use ${app.job_posts?.payment_type} Payroll & LWF`}</span>
@@ -3222,7 +3326,7 @@ function PaymentsPage({ employer: _employer, company }: { employer: EmployerInfo
             <tr key={p.id} className="border-b border-gray-50">
               <Td>{p.guard_profiles?.full_name ?? '--'}</Td>
               <Td>{p.job_posts?.title ?? '--'}</Td>
-              <Td>Rs {p.amount}</Td>
+              <Td>{p.amount} GC</Td>
               <Td>{p.payment_method ?? '--'}</Td>
               <Td>{statusBadge(p.payment_status)}</Td>
             </tr>
@@ -3295,7 +3399,7 @@ function WalletPage() {
     try {
       await createEmployerWalletRechargeRequest(value, remarks.trim() || undefined);
       await listEmployerWalletRechargeRequests().then(setRechargeRequests);
-      setSuccessMsg(`Recharge request for Rs ${value.toLocaleString('en-IN')} submitted to Super Admin.`);
+      setSuccessMsg(`Recharge request for ${value.toLocaleString('en-IN')} GC submitted to Super Admin.`);
       setAmount('');
       setRemarks('');
     } catch (err) {
@@ -3330,7 +3434,7 @@ function WalletPage() {
         <DataTable headers={['Amount', 'Note', 'Requested', 'Completed', 'Status']}>
           {rechargeRequests.map(request => (
             <tr key={request.id} className="border-b border-gray-50">
-              <Td>Rs {Number(request.amount).toLocaleString('en-IN')}</Td>
+              <Td>{Number(request.amount).toLocaleString('en-IN')} GC</Td>
               <Td>{request.remarks || '--'}</Td>
               <Td>{new Date(request.created_at).toLocaleString('en-IN')}</Td>
               <Td>{request.completed_at ? new Date(request.completed_at).toLocaleString('en-IN') : '--'}</Td>
@@ -3346,10 +3450,10 @@ function WalletPage() {
           {transactions.map((tx: any) => (
             <tr key={tx.id} className="border-b border-gray-50">
               <Td>{tx.transaction_type}</Td>
-              <Td>{tx.transaction_type === 'debit' ? '-' : '+'}Rs {tx.amount}</Td>
+              <Td>{tx.transaction_type === 'debit' ? '-' : '+'}{tx.amount} GC</Td>
               <Td>{tx.purpose}</Td>
               <Td>{walletSourceLabel(tx.source)}</Td>
-              <Td>Rs {tx.balance_after ?? '--'}</Td>
+              <Td>{tx.balance_after == null ? '--' : `${tx.balance_after} GC`}</Td>
               <Td>{new Date(tx.posted_at || tx.created_at).toLocaleString('en-IN')}</Td>
             </tr>
           ))}
@@ -3364,7 +3468,7 @@ function WalletStat({ label, value, color }: { label: string; value: number; col
   return (
     <div className="rounded-xl border border-gray-100 bg-gray-50 p-4">
       <p className="text-xs font-semibold uppercase text-gray-400">{label}</p>
-      <div className="mt-2 text-2xl font-bold" style={{ color }}>Rs {Number(value || 0).toLocaleString('en-IN')}</div>
+      <div className="mt-2 text-2xl font-bold" style={{ color }}>{Number(value || 0).toLocaleString('en-IN')} GC</div>
     </div>
   );
 }
@@ -3394,9 +3498,9 @@ function InvoicesPage({ company }: { company: any }) {
           {invoices.map((inv: any) => (
             <tr key={inv.id} className="border-b border-gray-50">
               <Td>{inv.invoice_number ?? inv.id.slice(0, 8)}</Td>
-              <Td>Rs {inv.amount}</Td>
-              <Td>Rs {inv.tax_amount}</Td>
-              <Td>Rs {inv.total_amount}</Td>
+              <Td>{inv.amount} GC</Td>
+              <Td>{inv.tax_amount} GC</Td>
+              <Td>{inv.total_amount} GC</Td>
               <Td>{statusBadge(inv.payment_status)}</Td>
               <Td>{new Date(inv.invoice_date).toLocaleDateString('en-IN')}</Td>
             </tr>

@@ -14,9 +14,10 @@ const amountSchema = z.object({
   remarks: z.string().trim().max(500).optional(),
 });
 
-const formatInr = (value: number) => new Intl.NumberFormat('en-IN', {
-  style: 'currency', currency: 'INR', minimumFractionDigits: 2,
-}).format(value);
+const formatGc = (value: number) => `${new Intl.NumberFormat('en-IN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+}).format(value)} GC`;
 
 async function ensureEmployerWallet(db: WalletTx, employerUserId: string) {
   const wallet = await db.employerWallet.findUnique({ where: { employerUserId } });
@@ -75,14 +76,14 @@ export async function debitEmployerWalletForPayment(
     const requiredBalance = requiredPaise / 100;
     const shortfall = (requiredPaise - balancePaise) / 100;
     const message = minimumPaise > 0
-      ? 'Insufficient employer wallet balance. Current balance: ' + formatInr(balance)
-        + '. Attendance payment: ' + formatInr(amount)
-        + '. Balance after approval would be ' + formatInr(remainingBalance)
-        + '; at least ' + formatInr(minimumRemainingBalance) + ' must remain.'
-        + ' You need ' + formatInr(requiredBalance) + ' before approval. Please add '
-        + formatInr(shortfall) + ' to your wallet.'
-      : 'Insufficient employer wallet balance. Current balance: ' + formatInr(balance)
-        + '. Payment required: ' + formatInr(amount) + '. Please add ' + formatInr(shortfall)
+      ? 'Insufficient employer wallet balance. Current balance: ' + formatGc(balance)
+        + '. Attendance payment: ' + formatGc(amount)
+        + '. Balance after approval would be ' + formatGc(remainingBalance)
+        + '; at least ' + formatGc(minimumRemainingBalance) + ' must remain.'
+        + ' You need ' + formatGc(requiredBalance) + ' before approval. Please add '
+        + formatGc(shortfall) + ' to your wallet.'
+      : 'Insufficient employer wallet balance. Current balance: ' + formatGc(balance)
+        + '. Payment required: ' + formatGc(amount) + '. Please add ' + formatGc(shortfall)
         + ' to your wallet or request Super Admin credit.';
     throw new HttpError(422, message, {
       wallet_balance_details: {
@@ -311,7 +312,7 @@ export async function adminCompleteRechargeRequest(req: Request, res: Response) 
       data: {
         userId: rechargeRequest.employerUserId,
         title: 'Wallet recharge completed',
-        message: `Your wallet recharge request of ${formatInr(amount)} has been allocated.`,
+        message: `Your wallet recharge request of ${formatGc(amount)} has been allocated.`,
         type: 'wallet_recharge',
       },
     });

@@ -9,7 +9,7 @@ import { MapPin, Languages, TrendingUp, Loader2 } from 'lucide-react';
 import { PageHeader, Card, Table } from './_adminUi';
 import { getAdminAnalytics, AdminAnalytics } from '../../services/reportService';
 
-const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+const inr = (n: number) => `${n.toLocaleString('en-IN')} GC`;
 
 function LegacyAnalytics() {
   const [data, setData] = useState<AdminAnalytics | null>(null);

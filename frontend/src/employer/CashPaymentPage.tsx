@@ -14,7 +14,7 @@ export default function CashPaymentPage() {
   const [step, setStep] = useState<'form' | 'otp' | 'done'>('form');
   const [otp, setOtp] = useState('');
 
-  const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+  const inr = (n: number) => `${n.toLocaleString('en-IN')} GC`;
 
   const confirm = () => {
     setPayments(prev => [{ id: `CP-${Date.now()}`, guard, site: 'Reliance Mall', amount: Number(amount), date: new Date().toISOString().slice(0, 10), status: 'confirmed' }, ...prev]);
@@ -79,7 +79,7 @@ export default function CashPaymentPage() {
                   <select value={guard} onChange={e => setGuard(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none mb-3" style={{ border: '1.5px solid #e2e8f0', background: '#f8fafc' }}>
                     {demoAvailableGuards.map(g => <option key={g.id}>{g.name}</option>)}
                   </select>
-                  <label className="block text-xs font-semibold text-gray-500 mb-1">Amount (₹)</label>
+                  <label className="block text-xs font-semibold text-gray-500 mb-1">Amount (GC)</label>
                   <input type="number" value={amount} onChange={e => setAmount(e.target.value)} placeholder="e.g. 960"
                     className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none mb-4" style={{ border: '1.5px solid #e2e8f0', background: '#f8fafc' }} />
                   <button onClick={() => setStep('otp')} disabled={!amount || Number(amount) <= 0}

@@ -10,7 +10,7 @@ import { getSubAdminCounts, getCommissionReport, getBranchGuards, SubAdminCounts
 import { GlassStat, Card } from '../ui';
 import { NAVY, BURGUNDY, BROWN } from '../theme';
 
-const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+const inr = (n: number) => `${n.toLocaleString('en-IN')} GC`;
 
 type DashboardDestination = 'clients' | 'guards' | 'reports';
 
@@ -90,7 +90,7 @@ export default function DashboardPage({ onNavigate }: { onNavigate: (page: Dashb
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" stroke="#efe8e3" vertical={false} />
                     <XAxis dataKey="month" tick={{ fontSize: 12, fill: BROWN }} tickLine={false} axisLine={{ stroke: '#e6ddd8' }} />
-                    <YAxis tick={{ fontSize: 11, fill: BROWN }} tickLine={false} axisLine={false} width={48} tickFormatter={(v: number) => `₹${(v / 1000).toFixed(0)}k`} />
+                    <YAxis tick={{ fontSize: 11, fill: BROWN }} tickLine={false} axisLine={false} width={58} tickFormatter={(v: number) => `${(v / 1000).toFixed(0)}k GC`} />
                     <Tooltip contentStyle={{ borderRadius: 12, border: '1px solid #ece7e3', fontSize: 12 }} formatter={(v) => [inr(Number(v)), 'Commission']} />
                     <Area type="monotone" dataKey="commission" stroke={BURGUNDY} strokeWidth={2.5} fill="url(#commFill)" />
                   </AreaChart>

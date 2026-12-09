@@ -4,7 +4,7 @@ import { approvePayroll, createLwfRemittance, createPayrollPayment, createPayrol
 
 type Tab = 'runs' | 'payslips' | 'liabilities';
 const key = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
-const money = (value: unknown) => `₹${Number(value ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const money = (value: unknown) => `${Number(value ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} GC`;
 
 export default function PayrollPage() {
   const [tab, setTab] = useState<Tab>('runs'), [periods, setPeriods] = useState<any[]>([]), [runs, setRuns] = useState<any[]>([]), [payslips, setPayslips] = useState<any[]>([]), [liabilities, setLiabilities] = useState<any[]>([]), [remittances, setRemittances] = useState<any[]>([]), [totals, setTotals] = useState<Record<string,string>>({});

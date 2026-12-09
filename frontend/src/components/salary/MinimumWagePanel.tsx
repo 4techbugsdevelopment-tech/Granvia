@@ -42,11 +42,11 @@ export default function MinimumWagePanel({ scope, state, district, jobRole, empl
       : !preview ? <p className="mt-3 text-sm">Waiting for complete salary details.</p>
       : <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-sm">
         <div><span className="text-xs opacity-70">Status</span><p className="font-bold">{preview.status.replaceAll('_', ' ')}</p></div>
-        <div><span className="text-xs opacity-70">Required wage</span><p className="font-bold">{preview.applicable_rate ? `₹${preview.applicable_rate.amount} / ${preview.applicable_rate.unit.toLowerCase()}` : '--'}</p></div>
-        <div><span className="text-xs opacity-70">Qualifying offered wage</span><p className="font-bold">{preview.comparison?.qualifying_wage ? `₹${preview.comparison.qualifying_wage}` : '--'}</p></div>
+        <div><span className="text-xs opacity-70">Required wage</span><p className="font-bold">{preview.applicable_rate ? `${preview.applicable_rate.amount} GC / ${preview.applicable_rate.unit.toLowerCase()}` : '--'}</p></div>
+        <div><span className="text-xs opacity-70">Qualifying offered wage</span><p className="font-bold">{preview.comparison?.qualifying_wage ? `${preview.comparison.qualifying_wage} GC` : '--'}</p></div>
         <div><span className="text-xs opacity-70">Compliance</span><p className="font-bold">{preview.comparison?.compliance_status?.replaceAll('_', ' ') ?? 'REVIEW REQUIRED'}</p></div>
         <div className="sm:col-span-2"><span className="text-xs opacity-70">Government notification</span><p className="font-semibold">{preview.notification ? `${preview.notification.number} · effective ${new Date(preview.notification.effective_from).toLocaleDateString('en-IN')}` : '--'}</p></div>
-        <div className="sm:col-span-2"><span className="text-xs opacity-70">Result</span><p className="font-semibold">{preview.comparison?.compliance_status === 'NON_COMPLIANT' ? `Salary is short by ₹${preview.comparison.shortfall}. Review is recommended, but saving is allowed.` : preview.reason.replaceAll('_', ' ')}</p></div>
+        <div className="sm:col-span-2"><span className="text-xs opacity-70">Result</span><p className="font-semibold">{preview.comparison?.compliance_status === 'NON_COMPLIANT' ? `Salary is short by ${preview.comparison.shortfall} GC. Review is recommended, but saving is allowed.` : preview.reason.replaceAll('_', ' ')}</p></div>
       </div>}
   </section>;
 }

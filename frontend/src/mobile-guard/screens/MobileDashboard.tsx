@@ -431,7 +431,7 @@ export default function MobileDashboard({ onNavigate }: MobileDashboardProps) {
                       <MapPin size={10} />{job.company_sites?.city ?? '—'}
                     </span>
                     <span className="text-xs font-bold" style={{ color: '#166534' }}>
-                      ₹{job.salary_amount}/{job.payment_type === 'Monthly' ? 'mo' : 'day'}
+                      {job.salary_amount} GC/{job.payment_type === 'Monthly' ? 'mo' : 'day'}
                     </span>
                   </div>
                 </div>
@@ -452,7 +452,7 @@ export default function MobileDashboard({ onNavigate }: MobileDashboardProps) {
                     </div>
                     <div className="text-right flex-shrink-0">
                       <p className="text-xs text-blue-200">Salary</p>
-                      <p className="text-lg font-bold">₹{job.salary_amount}</p>
+                      <p className="text-lg font-bold">{job.salary_amount} GC</p>
                       <p className="text-xs text-blue-200 flex items-center gap-0.5">View <ChevronRight size={10} /></p>
                     </div>
                   </div>

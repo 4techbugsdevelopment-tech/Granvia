@@ -6,10 +6,11 @@ import { getErrorMessage } from '../../services/apiErrors';
 const title = (key: string) => key.replace(/_/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
 function display(value: unknown, key = ''): string {
   if (value == null) return 'Unavailable';
+  if (key === 'currency' && value === 'INR') return 'GC';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) return new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split('-').reverse().join('/');
-  if (typeof value === 'string' && /^-?\d+\.\d{2}$/.test(value) && !key.endsWith('_id') && !key.includes('hours')) return `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (typeof value === 'string' && /^-?\d+\.\d{2}$/.test(value) && !key.endsWith('_id') && !key.includes('hours')) return `${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} GC`;
   return String(value);
 }
 function Summary({ values }: { values: Record<string, unknown> }) {

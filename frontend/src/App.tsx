@@ -38,7 +38,7 @@ const PORTALS = [
   { mode: 'sales', emoji: '📈', title: 'Sales Executive', subtitle: 'Client & Discount Management', desc: 'Manage clients, post jobs & apply discounts', bg: 'rgba(124,58,237,0.12)', border: 'rgba(124,58,237,0.3)' },
   { mode: 'subadmin', emoji: '🗂️', title: 'Sub Admin', subtitle: 'Regional Operations', desc: 'Manage company, staff, clients & associates', bg: 'rgba(13,148,136,0.12)', border: 'rgba(13,148,136,0.3)' },
   { mode: 'operations', emoji: '📋', title: 'Operations', subtitle: 'Hiring & Onboarding', desc: 'Process applicants, interviews and onboarding', bg: 'rgba(14,116,144,0.12)', border: 'rgba(14,116,144,0.3)' },
-  { mode: 'finance', emoji: '₹', title: 'Finance', subtitle: 'Withdrawals & Payouts', desc: 'Review Associate withdrawal and payout requests', bg: 'rgba(22,101,52,0.12)', border: 'rgba(22,101,52,0.3)' },
+  { mode: 'finance', emoji: 'GC', title: 'Finance', subtitle: 'Withdrawals & Payouts', desc: 'Review Associate withdrawal and payout requests', bg: 'rgba(22,101,52,0.12)', border: 'rgba(22,101,52,0.3)' },
   { mode: 'app', emoji: '🚀', title: 'Universal Mobile App', subtitle: 'One app · every role', desc: 'Single login for Associates, Employers, Sales & Sub Admins (APK)', bg: 'rgba(37,99,235,0.12)', border: 'rgba(37,99,235,0.3)' },
 ] as const;
 

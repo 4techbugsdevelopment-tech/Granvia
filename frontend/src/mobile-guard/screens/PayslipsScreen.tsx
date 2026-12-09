@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { getErrorMessage } from '../../services/apiErrors';
 import { listGuardPayslips } from '../../services/payrollService';
 
-const money = (value: unknown) => `₹${Number(value ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const money = (value: unknown) => `${Number(value ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} GC`;
 export default function PayslipsScreen() {
   const [rows, setRows] = useState<any[]>([]), [error, setError] = useState(''), [loading, setLoading] = useState(true);
   useEffect(() => { listGuardPayslips().then(setRows).catch(cause => setError(getErrorMessage(cause, 'Unable to load payslips.'))).finally(() => setLoading(false)); }, []);

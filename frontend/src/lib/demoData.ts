@@ -19,7 +19,7 @@ export interface DemoWalletTxn {
 
 export const demoGuardWallet = {
   balanceCoins: 1840,
-  coinValueInr: 1, // 1 coin = ₹1 (placeholder — confirm with client)
+  coinValueInr: 1, // 1 coin = 1 GC (placeholder — confirm with client)
   pendingWithdrawal: 0,
   bankLinked: true,
 };
@@ -60,7 +60,7 @@ export interface DemoNotification {
 
 export const demoNotifications: DemoNotification[] = [
   { id: 'N-1', title: 'New job near you', body: 'Security associate needed at Phoenix Mall, 3.2 km away.', time: '10 min ago', read: false, kind: 'job' },
-  { id: 'N-2', title: 'Payment received', body: '₹960 credited for your shift at Reliance Mall.', time: '2 hr ago', read: false, kind: 'payment' },
+  { id: 'N-2', title: 'Payment received', body: '960 GC credited for your shift at Reliance Mall.', time: '2 hr ago', read: false, kind: 'payment' },
   { id: 'N-3', title: 'Document verified', body: 'Your ID proof has been approved by admin.', time: '1 day ago', read: true, kind: 'verification' },
   { id: 'N-4', title: 'Shift reminder', body: 'Your shift at Tech Park starts at 8:00 AM tomorrow.', time: '1 day ago', read: true, kind: 'system' },
 ];

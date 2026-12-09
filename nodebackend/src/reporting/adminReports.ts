@@ -94,7 +94,7 @@ async function platformSummary(db: Db, q: Query, exporting: boolean) {
   const hours = await db.attendanceRecord.aggregate({ where: { attendanceDate: calendar }, _sum: { totalHours: true } });
   add('Recorded attendance hours', hours._sum.totalHours ?? '0', 'Period activity', 'Attendance date');
   const payments = await db.payment.groupBy({ by: ['paymentStatus'], where: { createdAt: timestamp }, _count: { _all: true }, _sum: { amount: true } });
-  for (const p of payments) { add(`Payments created: ${p.paymentStatus}`, p._count._all, 'Period activity, current payment status', 'Payment creation date'); add(`Payment amount INR: ${p.paymentStatus}`, p._sum.amount ?? '0', 'Period activity, current payment status', 'Payment creation date'); }
+  for (const p of payments) { add(`Payments created: ${p.paymentStatus}`, p._count._all, 'Period activity, current payment status', 'Payment creation date'); add(`Payment amount GC: ${p.paymentStatus}`, p._sum.amount ?? '0', 'Period activity, current payment status', 'Payment creation date'); }
   return finish('platform-summary', rows, {}, rows.length, { ...q, page: 1, page_size: Math.min(100, Math.max(1, rows.length)) }, {}, 'Per-metric activity dates', [], exporting);
 }
 

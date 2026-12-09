@@ -85,7 +85,7 @@ export async function store(req: Request, res: Response) {
   await assertActiveAssociateType(data.guard_type);
   const wallet = await prisma.employerWallet.findUnique({ where: { employerUserId: req.user!.id } });
   if (!wallet || Number(wallet.depositBalance) < MIN_EMPLOYER_DEPOSIT_BALANCE) {
-    throw new HttpError(422, `Please deposit at least INR ${MIN_EMPLOYER_DEPOSIT_BALANCE.toLocaleString('en-IN')} in your wallet before posting a job. Super Admin credit cannot be used for this minimum deposit requirement.`);
+    throw new HttpError(422, `Please deposit at least ${MIN_EMPLOYER_DEPOSIT_BALANCE.toLocaleString('en-IN')} GC in your wallet before posting a job. Super Admin credit cannot be used for this minimum deposit requirement.`);
   }
 
   const company = await prisma.employerCompany.findFirst({

@@ -1217,7 +1217,7 @@ async function decideAttendance(recordId: string, actorId: string, actorRole: 'e
       data: {
         userId: record.guardUserId,
         title: 'Attendance approved',
-        message: `Rs ${amount.toLocaleString('en-IN')} is now processing for ${record.job.title}.`,
+        message: `${amount.toLocaleString('en-IN')} GC is now processing for ${record.job.title}.`,
         type: 'attendance_settlement',
       },
     });
@@ -1225,7 +1225,7 @@ async function decideAttendance(recordId: string, actorId: string, actorRole: 'e
       data: {
         userId: record.employerUserId,
         title: 'Wallet debited',
-        message: `Rs ${amount.toLocaleString('en-IN')} was debited for approved attendance on ${record.job.title}.`,
+        message: `${amount.toLocaleString('en-IN')} GC was debited for approved attendance on ${record.job.title}.`,
         type: 'attendance_settlement',
       },
     });

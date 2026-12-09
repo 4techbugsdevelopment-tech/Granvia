@@ -76,7 +76,7 @@ export async function requestWithdrawal(req: Request, res: Response) {
     return request;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
-  await notifyRole('finance', 'New withdrawal request', `A withdrawal request for ₹${amount.toFixed(2)} requires review.`);
+  await notifyRole('finance', 'New withdrawal request', `A withdrawal request for ${amount.toFixed(2)} GC requires review.`);
   return res.status(201).json(snakeKeys(created));
 }
 

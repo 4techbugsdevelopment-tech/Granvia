@@ -268,7 +268,7 @@ export default function JobSearch() {
                       <p className="mt-1 text-[11px] font-semibold text-blue-700">{associateTypeLabel(job.guard_type)}</p>
                     </div>
                     <div className="text-xs font-bold px-2 py-1 rounded-xl ml-2 flex-shrink-0 bg-green-50 text-green-700">
-                      ₹{job.salary_amount}/{job.payment_type === 'Monthly' ? 'mo' : 'day'}
+                      {job.salary_amount} GC/{job.payment_type === 'Monthly' ? 'mo' : 'day'}
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-x-3 gap-y-1 mb-3">
@@ -379,7 +379,7 @@ export default function JobSearch() {
                 </div>
                 <div className="grid grid-cols-2 gap-2.5 mb-4">
                   {[
-                    { label: 'Salary', value: `₹${selectedJob.salary_amount}/${selectedJob.payment_type === 'Monthly' ? 'mo' : 'day'}`, color: '#166534' },
+                    { label: 'Salary', value: `${selectedJob.salary_amount} GC/${selectedJob.payment_type === 'Monthly' ? 'mo' : 'day'}`, color: '#166534' },
                     { label: 'Shift', value: selectedJob.shift_type, color: '#0f1e3c' },
                     { label: 'Shift Hours', value: selectedJob.duty_hours ?? '—', color: '#0f1e3c' },
                     { label: 'Openings', value: `${selectedJob.guards_required} posts`, color: '#7c2d12' },

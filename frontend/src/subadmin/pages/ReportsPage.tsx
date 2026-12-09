@@ -7,7 +7,7 @@ import { getSkillsReport, getCommissionReport, SkillRow, CommissionReport } from
 import { Page, PageHeader, Card, DataTable, Pill, GlassStat, DataColumn } from '../ui';
 import { NAVY, BROWN, BURGUNDY } from '../theme';
 
-const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+const inr = (n: number) => `${n.toLocaleString('en-IN')} GC`;
 const ENGLISH = ['All', 'Yes', 'No'] as const;
 
 const SKILL_COLUMNS: DataColumn<SkillRow>[] = [
@@ -59,7 +59,7 @@ function LegacyReportsPage() {
             <BarChart data={commission.by_month} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#efe8e3" vertical={false} />
               <XAxis dataKey="month" tick={{ fontSize: 12, fill: BROWN }} tickLine={false} axisLine={{ stroke: '#e6ddd8' }} />
-              <YAxis tick={{ fontSize: 11, fill: BROWN }} tickLine={false} axisLine={false} width={52} tickFormatter={(v: number) => `₹${(v / 1000).toFixed(0)}k`} />
+              <YAxis tick={{ fontSize: 11, fill: BROWN }} tickLine={false} axisLine={false} width={62} tickFormatter={(v: number) => `${(v / 1000).toFixed(0)}k GC`} />
               <Tooltip cursor={{ fill: 'rgba(122,38,33,0.05)' }} contentStyle={{ borderRadius: 12, border: '1px solid #ece7e3', fontSize: 12 }} formatter={(v) => [inr(Number(v)), 'Commission']} />
               <Bar dataKey="commission" name="Commission" fill={BURGUNDY} radius={[6, 6, 0, 0]} />
             </BarChart>

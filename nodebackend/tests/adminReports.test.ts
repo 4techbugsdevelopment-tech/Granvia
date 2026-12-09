@@ -18,7 +18,7 @@ test('platform summary separates current snapshots from IST activity and payment
   assert.ok('items' in result);
   assert.equal(result.items.find(r => r.metric === 'Associates registered')?.value, 1);
   assert.equal(result.items.find(r => r.metric === 'Associates: blocked')?.value, 1);
-  assert.equal(result.items.find(r => r.metric === 'Payment amount INR: processing')?.value, '987.65');
+  assert.equal(result.items.find(r => r.metric === 'Payment amount GC: processing')?.value, '987.65');
   assert.equal(result.items.find(r => r.metric === 'Applications received')?.value, 0);
   assert.equal(result.items.find(r => r.metric === 'Attendance sessions')?.value, 1);
 });

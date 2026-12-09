@@ -180,7 +180,7 @@ export default function ApplicationsScreen() {
                     {job.shift_type && <span className="flex items-center gap-1"><Clock size={10} />{job.shift_type} Shift</span>}
                     {job.salary_amount && (
                       <span className="font-bold" style={{ color: '#166534' }}>
-                        ₹{job.salary_amount}/{job.payment_type === 'Monthly' ? 'mo' : 'day'}
+                        {job.salary_amount} GC/{job.payment_type === 'Monthly' ? 'mo' : 'day'}
                       </span>
                     )}
                   </div>
@@ -265,7 +265,7 @@ export default function ApplicationsScreen() {
                   {job.shift_type && <span className="flex items-center gap-1"><Clock size={10} />{job.shift_type} Shift</span>}
                   {job.salary_amount && (
                     <span className="font-bold" style={{ color: '#166534' }}>
-                      ₹{job.salary_amount}/{job.payment_type === 'Monthly' ? 'mo' : 'day'}
+                      {job.salary_amount} GC/{job.payment_type === 'Monthly' ? 'mo' : 'day'}
                     </span>
                   )}
                 </div>
@@ -346,7 +346,7 @@ export default function ApplicationsScreen() {
                 {selectedApp.release_attachments?.length > 0 && <div className="mb-4 rounded-xl bg-blue-50 p-3"><h3 className="mb-2 text-sm font-bold">Release / termination documents</h3>{selectedApp.notes && <p className="mb-2 text-sm text-gray-600">{selectedApp.notes}</p>}<ReleaseAttachments application={selectedApp} role="associate" /></div>}
                 <div className="grid grid-cols-2 gap-2.5 mb-4">
                   {[
-                    { label: 'Salary', value: selectedJob.salary_amount ? `₹${selectedJob.salary_amount}/${selectedJob.payment_type === 'Monthly' ? 'mo' : 'day'}` : '—' },
+                    { label: 'Salary', value: selectedJob.salary_amount ? `${selectedJob.salary_amount} GC/${selectedJob.payment_type === 'Monthly' ? 'mo' : 'day'}` : '—' },
                     { label: 'Shift', value: selectedJob.shift_type ?? '—' },
                     { label: 'Shift Hours', value: selectedJob.duty_hours ?? '—' },
                     { label: 'Openings', value: selectedJob.guards_required ? `${selectedJob.guards_required} posts` : '—' },

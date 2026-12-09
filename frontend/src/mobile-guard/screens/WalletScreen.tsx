@@ -63,7 +63,7 @@ export default function WalletScreen() {
           <Wallet size={14} /> Available Balance
         </div>
         <div className="text-3xl font-bold">{wallet.balance_coins.toLocaleString()} <span className="text-lg font-medium opacity-80">coins</span></div>
-        <div className="text-xs text-blue-100 mt-1">Processing: ₹{wallet.processing_balance_inr.toLocaleString('en-IN')} · Total: ₹{(wallet.total_balance_inr || wallet.balance_inr).toLocaleString('en-IN')} · 1 coin = ₹{wallet.coin_value_inr}</div>
+        <div className="text-xs text-blue-100 mt-1">Processing: {wallet.processing_balance_inr.toLocaleString('en-IN')} GC · Total: {(wallet.total_balance_inr || wallet.balance_inr).toLocaleString('en-IN')} GC · 1 coin = {wallet.coin_value_inr} GC</div>
         <button
           onClick={() => setWithdrawOpen(true)}
           className="mt-4 w-full py-3 rounded-2xl text-sm font-bold"
@@ -74,7 +74,7 @@ export default function WalletScreen() {
       </motion.div>
       {notice && <div className="mx-4 mt-3 rounded-xl bg-green-50 px-3 py-2 text-xs font-semibold text-green-700">{notice}</div>}
 
-      {withdrawals.length > 0 && <div className="px-4 mt-5"><h3 className="text-sm font-bold text-gray-700 mb-3">Withdrawal History</h3><div className="space-y-2">{withdrawals.slice(0, 8).map(request => <div key={request.id} className="rounded-2xl bg-white p-3.5 flex justify-between"><div><div className="font-semibold text-sm">₹{Number(request.amount).toLocaleString('en-IN')}</div><div className="text-xs text-gray-400">{new Date(request.created_at).toLocaleDateString('en-IN')}</div>{request.rejection_reason && <div className="text-xs text-red-600 mt-1">{request.rejection_reason}</div>}</div><span className="text-xs font-semibold capitalize">{request.status}</span></div>)}</div></div>}
+      {withdrawals.length > 0 && <div className="px-4 mt-5"><h3 className="text-sm font-bold text-gray-700 mb-3">Withdrawal History</h3><div className="space-y-2">{withdrawals.slice(0, 8).map(request => <div key={request.id} className="rounded-2xl bg-white p-3.5 flex justify-between"><div><div className="font-semibold text-sm">{Number(request.amount).toLocaleString('en-IN')} GC</div><div className="text-xs text-gray-400">{new Date(request.created_at).toLocaleDateString('en-IN')}</div>{request.rejection_reason && <div className="text-xs text-red-600 mt-1">{request.rejection_reason}</div>}</div><span className="text-xs font-semibold capitalize">{request.status}</span></div>)}</div></div>}
 
       <div className="px-4 mt-5">
         <h3 className="text-sm font-bold text-gray-700 mb-3">Transactions</h3>

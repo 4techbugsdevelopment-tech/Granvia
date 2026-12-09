@@ -432,10 +432,10 @@ export default function EmployerManagement() {
                 ['Aadhaar Verified At', selected.aadhaarVerifiedAt || 'Not available'],
                 ['Jobs', String(jobs.filter(job => job.employerId === selected.id).length)],
                 ['Sites', String(sites.filter(site => site.employerId === selected.id).length)],
-                ['Wallet', `Rs ${walletBalances[selected.id] || 0}`],
-                ['Deposited Balance', `Rs ${walletBreakdown[selected.id]?.deposit || 0}`],
-                ['Admin Credit', `Rs ${walletBreakdown[selected.id]?.credit || 0}`],
-                ['Total Debited', `Rs ${walletBreakdown[selected.id]?.debited || 0}`],
+                ['Wallet', `${walletBalances[selected.id] || 0} GC`],
+                ['Deposited Balance', `${walletBreakdown[selected.id]?.deposit || 0} GC`],
+                ['Admin Credit', `${walletBreakdown[selected.id]?.credit || 0} GC`],
+                ['Total Debited', `${walletBreakdown[selected.id]?.debited || 0} GC`],
               ]} />
             </div>
             <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-gray-100 px-5 py-4 sm:gap-3 sm:px-6">

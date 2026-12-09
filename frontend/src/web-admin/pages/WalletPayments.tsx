@@ -5,7 +5,7 @@ import { PageHeader, StatTile, Table, Pill } from './_adminUi';
 import { completeWalletRechargeRequest, listAdminWallets } from '../../services/walletService';
 import { getErrorMessage } from '../../services/apiErrors';
 
-const inr = (n: number) => `Rs ${Number(n || 0).toLocaleString('en-IN')}`;
+const gc = (n: number) => `${Number(n || 0).toLocaleString('en-IN')} GC`;
 const tone = (s: string) => s === 'completed' ? 'green' : s === 'pending' ? 'amber' : 'red';
 
 export default function WalletPayments() {
@@ -40,7 +40,7 @@ export default function WalletPayments() {
     setError('');
     try {
       await completeWalletRechargeRequest(requestId);
-      setNotice(`${inr(amount)} allocated to ${employerName}. The recharge request is completed.`);
+      setNotice(`${gc(amount)} allocated to ${employerName}. The recharge request is completed.`);
       await load();
     } catch (err) {
       setError(getErrorMessage(err, 'Unable to complete the wallet recharge request.'));
@@ -72,11 +72,11 @@ export default function WalletPayments() {
       {loading && <div className="rounded-xl bg-white border border-gray-100 px-4 py-3 text-sm text-gray-500">Loading wallet data...</div>}
 
       <div className="grid grid-cols-2 xl:grid-cols-5 gap-4">
-        <StatTile label="Wallet Balance" value={inr(totals.balance)} color="#0f1e3c" />
-        <StatTile label="Deposited" value={inr(totals.deposit_balance)} color="#166534" />
-        <StatTile label="Admin Credit" value={inr(totals.credit_balance)} color="#1d4ed8" />
-        <StatTile label="Recharged" value={inr(totals.total_recharged)} color="#0f766e" />
-        <StatTile label="Debited" value={inr(totals.total_debited)} color="#7c2d12" />
+        <StatTile label="Wallet Balance" value={gc(totals.balance)} color="#0f1e3c" />
+        <StatTile label="Deposited" value={gc(totals.deposit_balance)} color="#166534" />
+        <StatTile label="Admin Credit" value={gc(totals.credit_balance)} color="#1d4ed8" />
+        <StatTile label="Recharged" value={gc(totals.total_recharged)} color="#0f766e" />
+        <StatTile label="Debited" value={gc(totals.total_debited)} color="#7c2d12" />
       </div>
 
       <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm">
@@ -119,7 +119,7 @@ export default function WalletPayments() {
               <tr key={request.id} className="border-b border-gray-50 hover:bg-gray-50/60">
                 <td className="px-4 py-3.5"><div className="text-sm font-semibold text-gray-900">{employerName}</div><div className="text-xs text-gray-400">{request.employer?.email || request.employer_user_id}</div></td>
                 <td className="px-4 py-3.5 text-xs text-gray-500">{new Date(request.created_at).toLocaleString('en-IN')}</td>
-                <td className="px-4 py-3.5 text-sm font-bold text-gray-900">{inr(Number(request.amount))}</td>
+                <td className="px-4 py-3.5 text-sm font-bold text-gray-900">{gc(Number(request.amount))}</td>
                 <td className="px-4 py-3.5 text-sm text-gray-600">{request.remarks || '--'}</td>
                 <td className="px-4 py-3.5 text-xs text-gray-500">{request.completed_at ? new Date(request.completed_at).toLocaleString('en-IN') : '--'}</td>
                 <td className="px-4 py-3.5"><Pill label={request.status} tone={tone(request.status) as any} /></td>
@@ -146,10 +146,10 @@ export default function WalletPayments() {
                 <div className="text-sm font-semibold text-gray-900">{wallet.employer?.full_name || '--'}</div>
                 <div className="text-xs text-gray-400">{wallet.employer?.email || wallet.employer_user_id}</div>
               </td>
-              <td className="px-4 py-3.5 text-sm font-bold text-gray-900">{inr(wallet.balance)}</td>
-              <td className="px-4 py-3.5 text-sm text-green-700">{inr(wallet.deposit_balance)}</td>
-              <td className="px-4 py-3.5 text-sm text-blue-700">{inr(wallet.credit_balance)}</td>
-              <td className="px-4 py-3.5 text-sm text-orange-700">{inr(wallet.total_debited)}</td>
+              <td className="px-4 py-3.5 text-sm font-bold text-gray-900">{gc(wallet.balance)}</td>
+              <td className="px-4 py-3.5 text-sm text-green-700">{gc(wallet.deposit_balance)}</td>
+              <td className="px-4 py-3.5 text-sm text-blue-700">{gc(wallet.credit_balance)}</td>
+              <td className="px-4 py-3.5 text-sm text-orange-700">{gc(wallet.total_debited)}</td>
               <td className="px-4 py-3.5"><Pill label={wallet.status} tone={tone(wallet.status) as any} /></td>
             </tr>
           ))}
@@ -176,9 +176,9 @@ export default function WalletPayments() {
               </td>
               <td className="px-4 py-3.5 text-xs text-gray-500">{sourceLabel(tx.source)}</td>
               <td className="px-4 py-3.5 text-sm font-bold" style={{ color: tx.transaction_type === 'credit' ? '#166534' : '#7c2d12' }}>
-                {tx.transaction_type === 'credit' ? '+' : '-'}{inr(Number(tx.amount))}
+                {tx.transaction_type === 'credit' ? '+' : '-'}{gc(Number(tx.amount))}
               </td>
-              <td className="px-4 py-3.5 text-sm text-gray-700">{tx.balance_after == null ? '--' : inr(Number(tx.balance_after))}</td>
+              <td className="px-4 py-3.5 text-sm text-gray-700">{tx.balance_after == null ? '--' : gc(Number(tx.balance_after))}</td>
               <td className="px-4 py-3.5"><Pill label={tx.status} tone={tone(tx.status) as any} /></td>
             </tr>
           ))}
