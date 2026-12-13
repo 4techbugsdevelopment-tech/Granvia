@@ -301,7 +301,7 @@ export default function GuardList({ onAddGuard }: GuardListProps) {
         {filtered.map(guard => (
           <div key={guard.id} className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm">
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0"><p className="break-words font-semibold text-gray-900">{guard.fullName}</p><p className="break-all text-xs text-gray-500">{guard.email}</p><p className="text-xs text-gray-400">{guard.mobile}</p></div>
+              <div className="min-w-0"><p className="break-words font-semibold text-gray-900">{guard.fullName}</p><p className="text-xs font-mono font-semibold" style={{ color: '#8b1a1a' }}>{guard.employeeId || 'ID pending migration'}</p><p className="break-all text-xs text-gray-500">{guard.email}</p><p className="text-xs text-gray-400">{guard.mobile}</p></div>
               <span className="rounded-full px-2.5 py-1 text-xs font-semibold" style={{ color: statusColor(guard.status), background: statusBg(guard.status) }}>{guard.status}</span>
             </div>
             <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
@@ -347,7 +347,7 @@ export default function GuardList({ onAddGuard }: GuardListProps) {
                     onClick={() => setSelectedGuard(guard)}
                   >
                     <td className="px-4 py-3.5 text-xs font-mono font-bold" style={{ color: '#8b1a1a' }}>
-                      {guard.id}
+                      {guard.employeeId || 'Pending'}
                     </td>
                     <td className="px-4 py-3.5">
                       <div className="flex items-center gap-2.5">
@@ -609,6 +609,10 @@ export default function GuardList({ onAddGuard }: GuardListProps) {
                     {profileDetails.attendance.records.length === 0 && <p className="py-5 text-center text-sm text-slate-400">No attendance records in this period.</p>}
                   </div>
                   <div className="mt-4"><div className="mb-2 text-xs font-semibold uppercase text-slate-400">Hiring history</div><div className="space-y-2">{profileDetails.employment.applications.map(application => <div key={application.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3 text-xs"><div><b>{application.job?.company?.company_name || 'Company unavailable'}</b> · {application.job?.title || 'Job unavailable'}<div className="text-slate-400">{application.job?.site?.site_name || 'Site unavailable'} · Applied {new Date(application.applied_at).toLocaleDateString('en-IN')}</div></div><span className="rounded-full bg-white px-2 py-1 font-semibold capitalize">{String(application.status).split('_').join(' ')}</span></div>)}{profileDetails.employment.applications.length === 0 && <p className="text-sm text-slate-400">No applications recorded.</p>}</div></div>
+                  <div className="mt-4 grid gap-4 md:grid-cols-2">
+                    <div><div className="mb-2 text-xs font-semibold uppercase text-slate-400">Interview history</div><div className="space-y-2">{profileDetails.interviews.map(interview => <div key={interview.id} className="rounded-xl bg-slate-50 p-3 text-xs"><b>{interview.job?.title || 'General interview'}</b><span className="float-right capitalize">{String(interview.status).split('_').join(' ')}</span><p className="mt-1 text-slate-400">{interview.scheduled_at ? new Date(interview.scheduled_at).toLocaleString('en-IN') : new Date(interview.created_at).toLocaleDateString('en-IN')}</p>{interview.outcome && <p className="mt-1 text-slate-600">Outcome: {String(interview.outcome).split('_').join(' ')}{interview.feedback ? ` — ${interview.feedback}` : ''}</p>}</div>)}{profileDetails.interviews.length === 0 && <p className="text-sm text-slate-400">No interview records.</p>}</div></div>
+                    <div><div className="mb-2 text-xs font-semibold uppercase text-slate-400">Salary summary</div><div className="grid grid-cols-2 gap-2">{[['Payroll records', profileDetails.salary.summary.payroll_results], ['Finalized', profileDetails.salary.summary.finalized_results], ['Finalized net', formatGC(profileDetails.salary.summary.finalized_net_total)], ['Wallet payouts', profileDetails.salary.summary.completed_wallet_payouts]].map(([label,value]) => <div key={String(label)} className="rounded-xl bg-slate-50 p-3 text-xs"><p className="text-slate-400">{label}</p><b>{value}</b></div>)}</div></div>
+                  </div>
                 </> : <p className="py-5 text-sm text-red-600">Profile history could not be loaded.</p>}
               </div>
 

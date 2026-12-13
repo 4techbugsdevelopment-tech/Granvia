@@ -11,6 +11,7 @@ export function toGuardView(user: any): Guard {
   const p = user.guard_profile ?? {};
   return {
     id: user.id,
+    employeeId: p.employee_id ?? '',
     fullName: user.full_name ?? p.full_name ?? '',
     mobile: user.mobile ?? p.mobile ?? '',
     email: user.email ?? '',

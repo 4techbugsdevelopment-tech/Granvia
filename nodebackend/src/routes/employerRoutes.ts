@@ -31,7 +31,9 @@ import * as aadhaarManual from '../controllers/aadhaarManualController';
 import * as team from '../controllers/employerTeamController';
 import * as internalStaff from '../controllers/internalStaffController';
 import * as dashboardTransactions from '../controllers/dashboardTransactionController';
+import * as dashboardOverview from '../controllers/dashboardOverviewController';
 import * as associateProfile from '../controllers/associateProfileController';
+import * as associateDiscovery from '../controllers/associateDiscoveryController';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -44,6 +46,7 @@ router.use('/employer/reports', createEmployerReportRouter(prisma));
 
 router.get('/employer/companies', asyncHandler(company.index));
 router.get('/employer/dashboard/transactions', asyncHandler(dashboardTransactions.index));
+router.get('/employer/dashboard/overview', asyncHandler(dashboardOverview.employerOverview));
 router.post('/employer/companies', asyncHandler(company.store));
 router.patch('/employer/companies/:company', asyncHandler(company.update));
 router.delete('/employer/companies/:company', asyncHandler(company.destroy));
@@ -113,10 +116,14 @@ router.patch('/employer/subadmins/:subAdmin', asyncHandler(team.updateSubAdmin))
 router.delete('/employer/subadmins/:subAdmin', asyncHandler(team.destroySubAdmin));
 
 router.patch('/employer/associates/:guard/aadhaar', asyncHandler(aadhaarManual.employerDeclareAssociate));
+router.get('/employer/associates/discover', asyncHandler(associateDiscovery.index));
+router.get('/employer/associates/:guard/discovery-profile', asyncHandler(associateDiscovery.show));
+router.get('/employer/associates/:guard/contact', asyncHandler(associateDiscovery.contact));
 router.get('/employer/associates/:guard/profile', asyncHandler(associateProfile.show));
 router.post('/employer/guard-documents/:document/email', asyncHandler(guardDoc.emailDocument));
 
 router.get('/employer/attendance', asyncHandler(attendance.employerIndex));
+router.get('/employer/attendance/options', asyncHandler(attendance.employerAttendanceOptions));
 router.get('/employer/attendance/exception-requests', asyncHandler(attendance.employerExceptionRequests));
 router.patch('/employer/attendance/exception-requests/:request/status', asyncHandler(attendance.decideExceptionRequest));
 router.patch('/employer/attendance/:record/status', asyncHandler(attendance.updateStatus));

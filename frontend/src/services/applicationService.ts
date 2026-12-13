@@ -51,8 +51,8 @@ export async function updateApplicationStatus(applicationId: string, status: str
   return data;
 }
 
-export async function scheduleApplicationInterview(applicationId: string, remarks: string) {
-  const { data } = await apiClient.post(`/employer/applications/${applicationId}/schedule-interview`, { remarks });
+export async function scheduleApplicationInterview(applicationId: string, remarks: string, scheduledAt: string) {
+  const { data } = await apiClient.post(`/employer/applications/${applicationId}/schedule-interview`, { remarks, scheduled_at: scheduledAt });
   window.dispatchEvent(new Event('granvia:hiring-changed'));
   return data;
 }
@@ -86,8 +86,8 @@ export async function updateAdminApplicationStatus(applicationId: string, status
   return data;
 }
 
-export async function scheduleAdminApplicationInterview(applicationId: string, remarks: string) {
-  const { data } = await apiClient.post(`/admin/applications/${applicationId}/schedule-interview`, { remarks });
+export async function scheduleAdminApplicationInterview(applicationId: string, remarks: string, scheduledAt: string) {
+  const { data } = await apiClient.post(`/admin/applications/${applicationId}/schedule-interview`, { remarks, scheduled_at: scheduledAt });
   window.dispatchEvent(new Event('granvia:hiring-changed'));
   return data;
 }

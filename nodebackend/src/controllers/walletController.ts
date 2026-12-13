@@ -382,6 +382,7 @@ export async function guardShow(req: Request, res: Response) {
 
 export async function guardTransactions(req: Request, res: Response) {
   const wallet = await syncAssociateWallet(req.user!.id);
+  const identity = await prisma.guardProfile.findUnique({ where: { userId: req.user!.id }, select: { employeeId: true } });
   const ledger = await prisma.associateWalletTransaction.findMany({
     where: { walletId: wallet.id },
     orderBy: { createdAt: 'desc' },
@@ -444,6 +445,7 @@ export async function guardTransactions(req: Request, res: Response) {
     const job = payment?.job;
     return {
       id: row.id,
+      employee_id: identity?.employeeId ?? null,
       type: row.transactionType,
       amount: Number(row.amount),
       purpose: row.purpose ?? (job ? `Shift payout - ${job.title}` : 'Wallet transaction'),

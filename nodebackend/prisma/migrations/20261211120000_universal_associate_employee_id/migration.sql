@@ -1,0 +1,86 @@
+SET XACT_ABORT ON;
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    IF COL_LENGTH('guard_profiles', 'employee_number') IS NULL
+    BEGIN
+        ALTER TABLE [guard_profiles] ADD [employee_number] BIGINT NULL;
+    END;
+
+    ;WITH [ordered_profiles] AS (
+        SELECT
+            [id],
+            ROW_NUMBER() OVER (ORDER BY [created_at] ASC, [id] ASC) AS [employee_number]
+        FROM [guard_profiles]
+        WHERE [employee_number] IS NULL
+    )
+    UPDATE [profile]
+    SET [employee_number] = [ordered].[employee_number]
+    FROM [guard_profiles] AS [profile]
+    INNER JOIN [ordered_profiles] AS [ordered] ON [ordered].[id] = [profile].[id];
+
+    DECLARE @next_employee_number BIGINT = ISNULL((SELECT MAX([employee_number]) FROM [guard_profiles]), 0) + 1;
+
+    IF OBJECT_ID('dbo.guard_profile_employee_number_seq', 'SO') IS NULL
+    BEGIN
+        EXEC(N'CREATE SEQUENCE [dbo].[guard_profile_employee_number_seq] AS BIGINT START WITH '
+            + CONVERT(NVARCHAR(30), @next_employee_number)
+            + N' INCREMENT BY 1 MINVALUE 1 NO CYCLE CACHE 50;');
+    END;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM sys.default_constraints
+        WHERE [parent_object_id] = OBJECT_ID('guard_profiles')
+          AND [name] = 'guard_profiles_employee_number_df'
+    )
+    BEGIN
+        ALTER TABLE [guard_profiles]
+        ADD CONSTRAINT [guard_profiles_employee_number_df]
+        DEFAULT (NEXT VALUE FOR [dbo].[guard_profile_employee_number_seq]) FOR [employee_number];
+    END;
+
+    IF EXISTS (SELECT 1 FROM [guard_profiles] WHERE [employee_number] IS NULL OR [employee_number] < 1)
+        THROW 51000, 'Associate employee number backfill did not complete.', 1;
+
+    ALTER TABLE [guard_profiles] ALTER COLUMN [employee_number] BIGINT NOT NULL;
+
+    IF COL_LENGTH('guard_profiles', 'employee_id') IS NULL
+    BEGIN
+        ALTER TABLE [guard_profiles] ADD [employee_id] AS (
+            CONVERT(NVARCHAR(30), N'GREMP' +
+                CASE
+                    WHEN [employee_number] < 1000
+                        THEN RIGHT(N'000' + CONVERT(NVARCHAR(20), [employee_number]), 3)
+                    ELSE CONVERT(NVARCHAR(20), [employee_number])
+                END)
+        ) PERSISTED;
+    END;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM sys.indexes
+        WHERE [object_id] = OBJECT_ID('guard_profiles')
+          AND [name] = 'guard_profiles_employee_number_unique'
+    )
+    BEGIN
+        CREATE UNIQUE INDEX [guard_profiles_employee_number_unique]
+        ON [guard_profiles]([employee_number]);
+    END;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM sys.indexes
+        WHERE [object_id] = OBJECT_ID('guard_profiles')
+          AND [name] = 'guard_profiles_employee_id_unique'
+    )
+    BEGIN
+        CREATE UNIQUE INDEX [guard_profiles_employee_id_unique]
+        ON [guard_profiles]([employee_id]);
+    END;
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;

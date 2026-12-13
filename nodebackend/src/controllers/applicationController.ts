@@ -87,18 +87,19 @@ export async function apply(req: Request, res: Response) {
   const existing = await prisma.jobApplication.findFirst({ where: { jobId: job.id, guardUserId: req.user!.id } });
   if (existing) throw new HttpError(409, 'You have already applied for this job.');
 
-  const application = await prisma.jobApplication.create({
-    data: {
-      jobId: job.id,
-      guardUserId: req.user!.id,
-      employerUserId: job.employerUserId,
-      companyId: job.companyId,
-      siteId: job.siteId,
-      coverNote: data.cover_note ?? null,
-      status: 'applied',
-      appliedAt: new Date(),
-    },
-  });
+  let application;
+  try {
+    application = await prisma.jobApplication.create({
+      data: {
+        jobId: job.id, guardUserId: req.user!.id, employerUserId: job.employerUserId,
+        companyId: job.companyId, siteId: job.siteId, coverNote: data.cover_note ?? null,
+        status: 'applied', appliedAt: new Date(),
+      },
+    });
+  } catch (cause) {
+    if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === 'P2002') throw new HttpError(409, 'You have already applied for this job.');
+    throw cause;
+  }
 
   const associate = await prisma.guardProfile.findUnique({
     where: { userId: req.user!.id },
@@ -221,14 +222,14 @@ const leaveDecisionSchema = z.object({
   reason: z.string().trim().min(1).max(4000),
 });
 
-const schedulingSchema = z.object({ remarks: z.string().trim().min(1).max(4000) });
+const schedulingSchema = z.object({ remarks: z.string().trim().min(1).max(4000), scheduled_at: z.coerce.date() }).strict();
 
 function interviewNotificationMessage(application: {
   job: {
     title: string;
     company: { companyName: string; registeredAddress: string | null; billingAddress: string | null } | null;
   };
-}, remarks: string) {
+}, remarks: string, scheduledAt: Date) {
   const company = application.job.company;
   const companyName = company?.companyName || 'Employer';
   const address = company?.registeredAddress || company?.billingAddress || 'Address not available';
@@ -236,6 +237,7 @@ function interviewNotificationMessage(application: {
     `Your interview for ${application.job.title} has been scheduled.`,
     `Employer: ${companyName}`,
     `Address: ${address}`,
+    `Scheduled: ${scheduledAt.toISOString()}`,
     `Remarks: ${remarks}`,
   ].filter(Boolean).join('\n');
 }
@@ -589,11 +591,16 @@ export async function scheduleInterview(req: Request, res: Response) {
   const application = await applicationWithScope(req.params.application, req.user!, admin);
   const data = schedulingSchema.parse(req.body);
   const actorId = req.managedCompanyActorId ?? req.user!.id;
-  const [updated] = await prisma.$transaction([
-    prisma.jobApplication.update({ where: { id: application.id }, data: { status: 'scheduled', notes: data.remarks, reviewedAt: new Date(), reviewedBy: actorId } }),
-    prisma.applicationStatusLog.create({ data: { applicationId: application.id, changedBy: actorId, oldStatus: application.status, newStatus: 'scheduled', remarks: data.remarks } }),
-    prisma.interviewRequest.create({ data: { applicationId: application.id, jobId: application.jobId, guardUserId: application.guardUserId, employerUserId: application.employerUserId, companyId: application.companyId, requestType: 'Offline Interview', message: data.remarks, status: 'scheduled' } }),
-  ]);
-  await notifyApplicationParties(application, 'Interview scheduled', interviewNotificationMessage(application, data.remarks), 'interview_scheduled');
+  const updated = await prisma.$transaction(async tx => {
+    const next = await tx.jobApplication.update({ where: { id: application.id }, data: { status: 'scheduled', notes: data.remarks, reviewedAt: new Date(), reviewedBy: actorId } });
+    await tx.applicationStatusLog.create({ data: { applicationId: application.id, changedBy: actorId, oldStatus: application.status, newStatus: 'scheduled', remarks: data.remarks } });
+    const existing = await tx.interviewRequest.findFirst({ where: { employerUserId: application.employerUserId, companyId: application.companyId, guardUserId: application.guardUserId, jobId: application.jobId, status: { in: ['requested', 'pending', 'accepted', 'scheduled'] } }, orderBy: { createdAt: 'desc' } });
+    const interview = existing
+      ? await tx.interviewRequest.update({ where: { id: existing.id }, data: { applicationId: application.id, scheduledAt: data.scheduled_at, message: data.remarks, status: 'scheduled', updatedByUserId: actorId } })
+      : await tx.interviewRequest.create({ data: { applicationId: application.id, jobId: application.jobId, guardUserId: application.guardUserId, employerUserId: application.employerUserId, companyId: application.companyId, requestType: 'Offline Interview', scheduledAt: data.scheduled_at, message: data.remarks, status: 'scheduled', createdByUserId: actorId, updatedByUserId: actorId } });
+    await tx.interviewRequestAudit.create({ data: { interviewRequestId: interview.id, actorUserId: actorId, action: existing?.status === 'scheduled' ? 'rescheduled' : 'scheduled', oldStatus: existing?.status ?? null, newStatus: 'scheduled', snapshot: JSON.stringify({ application_id: application.id, scheduled_at: data.scheduled_at, remarks: data.remarks }) } });
+    return next;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  await notifyApplicationParties(application, 'Interview scheduled', interviewNotificationMessage(application, data.remarks, data.scheduled_at), 'interview_scheduled');
   return res.json(snakeKeys(updated));
 }

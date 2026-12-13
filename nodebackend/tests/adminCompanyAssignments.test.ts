@@ -199,17 +199,85 @@ test('Operations can create a site only inside the assigned company', async t =>
     assert.deepEqual(where, { id: company.id, employerUserId: employer.id });
     return company;
   });
+  mock(t, prisma, '$transaction', async (fn: any) => fn(prisma));
   mock(t, prisma.companySite, 'create', async ({ data }: any) => {
     assert.equal(data.companyId, company.id);
     assert.equal(data.employerUserId, employer.id);
-    return { id: 'site-created', siteName: data.siteName, companyId: data.companyId, employerUserId: data.employerUserId, status: data.status };
+    assert.equal(data.locationVerificationStatus, 'verified');
+    return {
+      id: 'site-created',
+      siteName: data.siteName,
+      companyId: data.companyId,
+      employerUserId: data.employerUserId,
+      status: data.status,
+      locationRevision: 1,
+      latitude: data.latitude,
+      longitude: data.longitude,
+      locationVerificationStatus: data.locationVerificationStatus,
+      coordinateSource: data.coordinateSource,
+      resolvedAddress: data.resolvedAddress ?? null,
+    };
+  });
+  let revisionCreated = false;
+  mock(t, prisma.companySiteLocationRevision, 'create', async ({ data }: any) => {
+    revisionCreated = true;
+    assert.equal(data.siteId, 'site-created');
+    assert.equal(data.companyId, company.id);
+    return { id: 'rev-1', ...data };
   });
   const request = req('operations');
   request.method = 'POST'; request.params.resource = 'sites';
-  request.body = { company_id: '20000000-0000-4000-8000-000000000099', site_name: 'Assigned Site', address: 'Assigned address', contact_mobile: '9876543210', status: 'active' };
+  request.body = {
+    company_id: '20000000-0000-4000-8000-000000000099',
+    site_name: 'Assigned Site',
+    address: 'Assigned address',
+    contact_mobile: '9876543210',
+    latitude: 19.076,
+    longitude: 72.8777,
+    location_confirmed: true,
+    status: 'active',
+  };
   const res = response(); await controller.create(request, res);
   assert.equal(res.statusCode, 201);
   assert.equal(res.body.company_id, company.id);
+  assert.equal(revisionCreated, true);
+});
+
+test('Operations site creation rejects unconfirmed or coordinate-missing locations before writing', async t => {
+  fixtures(t, { employee: { ...employee, role: { ...role, permissions: '["Company Operations"]' } }, assignment: { company } });
+  let wroteSite = false;
+  mock(t, prisma.companySite, 'create', async () => {
+    wroteSite = true;
+    return {};
+  });
+  const unconfirmedRequest = req('operations');
+  unconfirmedRequest.method = 'POST';
+  unconfirmedRequest.params.resource = 'sites';
+  unconfirmedRequest.body = {
+    company_id: company.id,
+    site_name: 'Unconfirmed Site',
+    address: '123 Test Road',
+    contact_mobile: '9876543210',
+    latitude: 19.076,
+    longitude: 72.8777,
+    location_confirmed: false,
+    status: 'active',
+  };
+  await assert.rejects(controller.create(unconfirmedRequest, response()), /Confirm the exact work-site pin before saving/);
+
+  const missingCoordsRequest = req('operations');
+  missingCoordsRequest.method = 'POST';
+  missingCoordsRequest.params.resource = 'sites';
+  missingCoordsRequest.body = {
+    company_id: company.id,
+    site_name: 'Coordinate Missing Site',
+    address: '123 Test Road',
+    contact_mobile: '9876543210',
+    location_confirmed: true,
+    status: 'active',
+  };
+  await assert.rejects(controller.create(missingCoordsRequest, response()), /Confirm the exact work-site pin before saving/);
+  assert.equal(wroteSite, false);
 });
 
 test('HR cannot move a managed job to a foreign site', async t => {

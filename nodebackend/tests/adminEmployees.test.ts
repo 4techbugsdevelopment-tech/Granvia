@@ -190,7 +190,7 @@ test('session exposes effective modules and role name without a password', async
   assert.ok(!JSON.stringify(session).includes('DO NOT EXPOSE'));
 });
 
-test('employee uses the existing web admin password login and cannot use another portal', async t => {
+test('employee uses universal password login and cannot claim another portal role', async t => {
   const password = 'ExampleLogin123!';
   mockMethod(t, prisma.user, 'findUnique', async ({ where }: any) => where.id === ownerId ? owner : { ...user, email: 'employee@example.com', password: await hashPassword(password), emailVerifiedAt: new Date() });
   mockMethod(t, prisma.adminEmployee, 'findUnique', async () => employee);
@@ -207,9 +207,14 @@ test('employee uses the existing web admin password login and cannot use another
   assert.deepEqual(res.body.user.admin_permissions, ['company.sites', 'company.attendance']);
   assert.ok(res.body.token.startsWith('12|'));
   assert.ok(!JSON.stringify(res.body).includes(password));
+  req.body = { email: 'employee@example.com', password };
+  const universal = response();
+  await login(req, universal as unknown as Response);
+  assert.equal(universal.body.user.role, 'admin_employee');
+  assert.equal(issued, 2);
   req.body.role = 'employer';
   await assert.rejects(login(req, response() as unknown as Response), /not registered for this portal/);
-  assert.equal(issued, 1);
+  assert.equal(issued, 2);
 });
 
 test('mounted HTTP admin guard keeps platform routes closed to Granvia employees', async t => {
@@ -280,6 +285,11 @@ test('delegated access manager cannot grant modules broader than their own role'
 test('employee list queries only owned assignments and public user fields', async t => {
   let query: any;
   mockMethod(t, prisma.adminEmployee, 'findMany', async (args: any) => { query = args; return [{ ...employee, employerAssignments: [{ employerUserId: 'employer-1' }], user: { fullName: 'Employee', email: 'employee@example.com', mobile: '9876543210', accountStatus: 'active' } }]; });
+  mockMethod(t, prisma.employerCompany, 'findMany', async ({ where, select }: any) => {
+    assert.deepEqual(where, { employerUserId: { in: ['employer-1'] }, accountStatus: 'active' });
+    assert.deepEqual(select, { id: true, employerUserId: true });
+    return [];
+  });
   const res = response();
   await controller.employees(request('/employees', 'GET', owner), res as unknown as Response);
   assert.equal(query.where.ownerUserId, ownerId);

@@ -10,6 +10,13 @@ export async function markNotificationRead(notificationId: string) {
   return data;
 }
 
+export type NotificationDestination = { page: string; record_id?: string | null };
+
+export async function resolveNotificationDestination(notificationId: string): Promise<{ available: boolean; destination?: NotificationDestination; reason?: string }> {
+  const { data } = await apiClient.get(`/me/notifications/${notificationId}/destination`);
+  return data;
+}
+
 export type HiringDocument = 'offer-letter' | 'employment-agreement';
 
 export async function downloadHiringDocument(document: HiringDocument, applicationId?: string): Promise<void> {

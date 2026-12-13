@@ -32,7 +32,7 @@ export async function show(req: Request, res: Response) {
   const access = await scope(req, guard.id);
   const owner = access.employerUserId;
   const attendanceDate = reportDateRange(filters, 'calendar');
-  const [applications, attendance, documents] = await Promise.all([
+  const [applications, attendance, documents, interviews, payroll] = await Promise.all([
     prisma.jobApplication.findMany({
       where: { guardUserId: guard.id, ...(owner ? { employerUserId: owner } : {}) },
       include: { job: { select: { id: true, title: true, status: true, startDate: true, endDate: true, company: { select: { id: true, companyName: true } }, site: { select: { id: true, siteName: true } } } } },
@@ -46,6 +46,8 @@ export async function show(req: Request, res: Response) {
       take: 500,
     }),
     prisma.guardDocument.findMany({ where: { guardUserId: guard.id }, orderBy: { createdAt: 'desc' } }),
+    prisma.interviewRequest.findMany({ where: { guardUserId: guard.id, ...(owner ? { employerUserId: owner } : {}) }, include: { job: { select: { id: true, title: true, company: { select: { id: true, companyName: true } }, site: { select: { id: true, siteName: true } } } }, auditEvents: { orderBy: { createdAt: 'desc' }, take: 25 } }, orderBy: { createdAt: 'desc' }, take: 200 }),
+    prisma.payrollResult.findMany({ where: { guardUserId: guard.id, ...(owner ? { run: { employerUserId: owner } } : {}) }, include: { job: { select: { id: true, title: true, paymentType: true } }, run: { include: { period: true } }, payment: true }, orderBy: { createdAt: 'desc' }, take: 200 }),
   ]);
   const approved = attendance.filter(row => ['approved', 'verified', 'present'].includes(row.status.toLowerCase()));
   const explicitAbsence = attendance.filter(row => row.status.toLowerCase() === 'absent');
@@ -92,6 +94,16 @@ export async function show(req: Request, res: Response) {
       file_size: document.fileSize?.toString() ?? null,
       download_url: urlFor('guard-documents', document.filePath, baseUrl),
     })),
+    interviews: snakeKeys(interviews),
+    salary: {
+      summary: {
+        payroll_results: payroll.length,
+        finalized_results: payroll.filter(row => row.status === 'finalized').length,
+        finalized_net_total: payroll.filter(row => row.status === 'finalized').reduce((sum, row) => sum + Number(row.netPayable), 0).toFixed(2),
+        completed_wallet_payouts: payroll.filter(row => row.payment?.status === 'completed').length,
+      },
+      payroll_results: snakeKeys(payroll),
+    },
     scope: { employer_restricted: !access.admin, employer_user_id: owner ?? null },
   });
 }

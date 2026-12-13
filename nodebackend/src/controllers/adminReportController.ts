@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../prisma';
 import { snakeKeys, parseJsonField } from '../utils/serialize';
-import { attachGuardProfiles } from '../utils/enrich';
+import { attachAttendanceAllocations, attachGuardProfiles } from '../utils/enrich';
 import { autoCheckoutExpiredAttendance } from '../services/attendanceAutoCheckout';
 import { buildAdminAttendanceWhere } from '../utils/queryFilters';
 import { readInChunks, reportDateRange, reportQuerySchema } from '../reporting/query';
@@ -32,6 +32,11 @@ const jobInclude = {
     select: {
       id: true,
       title: true,
+      category: true,
+      guardType: true,
+      shiftType: true,
+      dutyHours: true,
+      startDate: true,
       site: { select: { id: true, siteName: true, city: true, latitude: true, longitude: true } },
       company: { select: { id: true, companyName: true } },
     },
@@ -67,6 +72,7 @@ export async function attendance(req: Request, res: Response) {
 
   const rows = snakeKeys(records) as Array<Record<string, unknown> & { guard_user_id?: string }>;
   const enriched = await attachGuardProfiles(rows);
+  const allocated = await attachAttendanceAllocations(enriched);
   const recordIds = records.map((record) => record.id);
   const warnings: string[] = [];
   let payments: Array<{ id: string; attendanceId: string | null; amount: Prisma.Decimal; paymentStatus: string; paymentDate: Date | null }> = [];
@@ -145,7 +151,7 @@ export async function attendance(req: Request, res: Response) {
       pending,
     },
     warnings,
-    records: enriched.map((record) => ({
+    records: allocated.map((record) => ({
       ...record,
       audit_events: auditsByRecord.get(record.id as string) ?? [],
       settlement: paymentsByAttendance.get(record.id as string)

@@ -79,6 +79,7 @@ async function buildOfferLetterPdf(applicationId: string): Promise<{ buffer: Buf
     doc.text('To,');
     doc.moveDown(0.35);
     doc.font('Helvetica-Bold').text(associateName);
+    doc.font('Helvetica').text(`Employee ID: ${profile?.employeeId ?? 'Not assigned'}`);
     doc.font('Helvetica').text(`Address: ${address || '____________________________'}`);
     doc.moveDown(1.2);
     doc.font('Helvetica-Bold').fontSize(12).text('SUB: OFFER OF ENGAGEMENT', { align: 'center', underline: true });

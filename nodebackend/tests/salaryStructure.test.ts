@@ -11,7 +11,7 @@ import { prisma } from '../src/prisma';
 import { HttpError } from '../src/utils/http';
 import { applyEffectiveLwfSetting, resolveEffectiveLwfSetting } from '../src/services/lwfService';
 import { saveEmployerSetting, saveMaster } from '../src/controllers/lwfController';
-import { adminEmployeeModules } from '../src/utils/adminEmployeeAccess';
+import { adminEmployeeModules, hasAdminEmployeeAccess } from '../src/utils/adminEmployeeAccess';
 
 const component = (code: string, name: string, category: 'earning' | 'deduction' | 'employer_contribution', changes: Record<string, unknown> = {}) => ({
   code, name, category, calculation_type: 'fixed', fixed_amount: '0', percentage: null,
@@ -310,12 +310,15 @@ test('client-supplied LWF is discarded when no managed LWF setting exists', () =
   assert.equal(calculated.components.some(row => row.code === 'EMPLOYEE_LWF'), false);
 });
 
-test('Job Management employees may read effective LWF but cannot manage the master', () => {
-  assert.deepEqual(adminEmployeeModules('/lwf-effective/employer-1', 'GET'), ['Job Management']);
-  assert.deepEqual(adminEmployeeModules('/lwf-master', 'POST'), []);
+test('Job Management may preview effective LWF while only platform.lwf may manage the master', () => {
+  assert.deepEqual(adminEmployeeModules('/lwf-effective/employer-1', 'GET'), ['platform.jobs', 'platform.lwf']);
+  assert.deepEqual(adminEmployeeModules('/lwf-master', 'POST'), ['platform.lwf']);
+  assert.equal(hasAdminEmployeeAccess(['Job Management'], '/lwf-effective/employer-1', 'GET'), true);
+  assert.equal(hasAdminEmployeeAccess(['Job Management'], '/lwf-master', 'POST'), false);
+  assert.equal(hasAdminEmployeeAccess(['platform.lwf'], '/lwf-master', 'POST'), true);
 });
 
-test('delegated admin employees cannot change the Super Admin LWF master', async t => {
+test('delegated employees without platform.lwf cannot change the LWF master', async t => {
   let writes = 0;
   mock(t, prisma.user, 'findUnique', async () => ({ role: 'admin_employee', accountStatus: 'active' }));
   mock(t, prisma.lwfMasterSetting, 'upsert', async () => { writes += 1; return {}; });

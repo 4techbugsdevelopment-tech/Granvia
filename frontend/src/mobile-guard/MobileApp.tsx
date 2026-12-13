@@ -98,7 +98,7 @@ export default function MobileApp({ onLogout }: MobileAppProps) {
       case 'reports': return <ExtendedReports role="guard"/>;
       case 'availability': return <AvailabilityScreen />;
       case 'accepted-jobs': return <AcceptedJobsScreen />;
-      case 'notifications': return <NotificationsScreen />;
+      case 'notifications': return <NotificationsScreen onNavigate={next => setScreen(next as Screen)} />;
       case 'support': return <SupportScreen />;
       case 'aadhaar-mock-test': return <AadhaarMockTestScreen />;
       case 'agreement': return <AgreementScreen />;

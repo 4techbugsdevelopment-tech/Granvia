@@ -44,6 +44,7 @@ type Job = {
   guardsRequired?: number | null;
   salaryAmount?: string | number | null;
   paymentType?: string | null;
+  customPaymentDays?: number | null;
   dutyHours?: string | null;
   shiftType?: string | null;
   startDate?: string | null;
@@ -61,6 +62,7 @@ type JobDraft = {
   guards_required: string;
   salary_amount: string;
   payment_type: string;
+  custom_payment_days: string;
   duty_hours: string;
   shift_type: string;
   start_date: string;
@@ -167,14 +169,14 @@ export function ManagedSites({ companyId, sites, onReload }: { companyId: string
 }
 
 const blankJob = (associateType = ''): JobDraft => ({
-  title: '', site_id: '', category: '', guard_type: associateType, guards_required: '1', salary_amount: '', payment_type: 'Monthly', duty_hours: '8 hours',
+  title: '', site_id: '', category: '', guard_type: associateType, guards_required: '1', salary_amount: '', payment_type: 'Monthly', custom_payment_days: '', duty_hours: '8 hours',
   shift_type: 'Day', start_date: '', end_date: '', description: '', status: 'draft',
 });
 
 function jobDraft(job: Job): JobDraft {
   return {
     title: job.title || '', site_id: job.siteId || '', category: job.category || '', guard_type: job.guardType || '', guards_required: String(job.guardsRequired || 1),
-    salary_amount: job.salaryAmount == null ? '' : String(job.salaryAmount), payment_type: job.paymentType || 'Monthly', duty_hours: job.dutyHours || '8 hours',
+    salary_amount: job.salaryAmount == null ? '' : String(job.salaryAmount), payment_type: job.paymentType || 'Monthly', custom_payment_days: job.customPaymentDays == null ? '' : String(job.customPaymentDays), duty_hours: job.dutyHours || '8 hours',
     shift_type: job.shiftType || 'Day', start_date: job.startDate ? String(job.startDate).slice(0, 10) : '', end_date: job.endDate ? String(job.endDate).slice(0, 10) : '',
     description: job.description || '', status: job.status || 'draft',
   };
@@ -198,7 +200,8 @@ export function ManagedJobs({ companyId, jobs, sites, associateTypes, onReload }
   const save = async () => {
     setBusy(editing?.id || 'create'); setError(''); setNotice('');
     try {
-      const payload = { ...draft, site_id: draft.site_id || null, guards_required: Number(draft.guards_required), salary_amount: draft.salary_amount || null, start_date: draft.start_date || null, end_date: draft.end_date || null };
+      if (draft.payment_type === 'Custom' && (!draft.start_date || !(Number(draft.custom_payment_days) >= 1 && Number(draft.custom_payment_days) <= 366))) throw new Error('Custom jobs require a commencement date and 1 to 366 payment days.');
+      const payload = { ...draft, site_id: draft.site_id || null, guards_required: Number(draft.guards_required), salary_amount: draft.salary_amount || null, custom_payment_days: draft.payment_type === 'Custom' ? Number(draft.custom_payment_days) : null, start_date: draft.start_date || null, end_date: draft.end_date || null };
       if (editing) await apiClient.patch(managedUrl(companyId, 'hr', 'jobs', editing.id), payload);
       else await apiClient.post(managedUrl(companyId, 'hr', 'jobs'), payload);
       setEditing(null); setShowForm(false); setDraft(blankJob(associateTypes[0]?.code));
@@ -224,11 +227,12 @@ export function ManagedJobs({ companyId, jobs, sites, associateTypes, onReload }
       <label className="block text-sm font-medium text-slate-700">Associate type<select required className={inputClass} value={draft.guard_type} onChange={event => setDraft({ ...draft, guard_type: event.target.value })}><option value="">Select type</option>{associateTypes.map(type => <option key={type.code} value={type.code}>{type.name}</option>)}</select></label>
       <label className="block text-sm font-medium text-slate-700">Site<select className={inputClass} value={draft.site_id} onChange={event => setDraft({ ...draft, site_id: event.target.value })}><option value="">No site</option>{sites.map(site => <option key={site.id} value={site.id}>{site.siteName}</option>)}</select></label>
       {field('category', 'Category')}{field('guards_required', 'Associates required', true, 'number')}{field('salary_amount', 'Salary amount', true, 'number')}
-      <label className="block text-sm font-medium text-slate-700">Payment frequency<select className={inputClass} value={draft.payment_type} onChange={event => setDraft({ ...draft, payment_type: event.target.value })}>{['Monthly', 'Weekly', 'Daily'].map(value => <option key={value}>{value}</option>)}</select></label>
+      <label className="block text-sm font-medium text-slate-700">Payment frequency<select className={inputClass} value={draft.payment_type} onChange={event => setDraft({ ...draft, payment_type: event.target.value })}>{['Monthly', 'Weekly', 'Daily', 'Custom'].map(value => <option key={value}>{value}</option>)}</select></label>
+      {draft.payment_type === 'Custom' && field('custom_payment_days', 'Custom duration (days)', true, 'number')}
       {field('duty_hours', 'Duty hours')}{field('shift_type', 'Shift type')}{field('start_date', 'Start date', false, 'date')}{field('end_date', 'End date', false, 'date')}
       <label className="block text-sm font-medium text-slate-700">Status<select className={inputClass} value={draft.status} onChange={event => setDraft({ ...draft, status: event.target.value })}><option value="draft">Draft</option><option value="active">Active</option><option value="closed">Closed</option></select></label>
       <div className="md:col-span-3"><label className="block text-sm font-medium text-slate-700">Description<textarea className={inputClass} rows={3} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })}/></label></div>
     </div><div className="mt-4 flex justify-end gap-2"><button className={secondaryButton} onClick={() => setShowForm(false)}>Cancel</button><button className={primaryButton} disabled={Boolean(busy)} onClick={save}>{busy ? 'Saving...' : 'Save job'}</button></div></div>}
-    <div className="space-y-3">{jobs.map(job => <article className="rounded-xl border border-slate-200 p-4" key={job.id}><div className="flex flex-wrap items-start justify-between gap-3"><div><h4 className="font-bold text-slate-900">{job.title}</h4><p className="text-sm text-slate-500">{job.site?.siteName || 'No site'} · {job.guardType || 'No associate type'} · {job.paymentType || 'Payment not set'} {job.salaryAmount != null ? `· ${job.salaryAmount} GC` : ''}</p><p className="mt-1 text-xs capitalize text-slate-500">{job.status}</p></div><div className="flex gap-2"><button className={secondaryButton} disabled={Boolean(busy)} onClick={() => { setEditing(job); setDraft(jobDraft(job)); setShowForm(true); }}><Pencil size={14}/> Edit</button><button className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-sm font-semibold text-red-700 disabled:opacity-50" disabled={Boolean(busy)} onClick={() => remove(job)}><Trash2 size={14}/> Delete</button></div></div></article>)}{!jobs.length && <p className="py-6 text-center text-sm text-slate-500">No jobs are available for this company.</p>}</div>
+    <div className="space-y-3">{jobs.map(job => <article className="rounded-xl border border-slate-200 p-4" key={job.id}><div className="flex flex-wrap items-start justify-between gap-3"><div><h4 className="font-bold text-slate-900">{job.title}</h4><p className="text-sm text-slate-500">{job.site?.siteName || 'No site'} · {job.guardType || 'No associate type'} · {job.paymentType || 'Payment not set'} {job.salaryAmount != null ? `· ${job.salaryAmount} 🪙` : ''}</p><p className="mt-1 text-xs capitalize text-slate-500">{job.status}</p></div><div className="flex gap-2"><button className={secondaryButton} disabled={Boolean(busy)} onClick={() => { setEditing(job); setDraft(jobDraft(job)); setShowForm(true); }}><Pencil size={14}/> Edit</button><button className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-sm font-semibold text-red-700 disabled:opacity-50" disabled={Boolean(busy)} onClick={() => remove(job)}><Trash2 size={14}/> Delete</button></div></div></article>)}{!jobs.length && <p className="py-6 text-center text-sm text-slate-500">No jobs are available for this company.</p>}</div>
   </section>;
 }

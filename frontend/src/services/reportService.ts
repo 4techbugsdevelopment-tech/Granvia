@@ -26,6 +26,7 @@ export async function getAdminReportCounts(): Promise<AdminReportCounts> {
 export type AdminAttendanceRecord = {
   id: string;
   guard_profile: { full_name: string | null } | null;
+  allocation?: { job_title: string | null; company_name: string | null; site_name: string | null; designation: string | null; employment_start_date: string | null; shift_type: string | null; duty_hours: string | null };
   job: { title: string | null; site: { site_name: string | null; latitude: number | string | null; longitude: number | string | null } | null; company: { company_name: string | null } | null } | null;
   attendance_date: string;
   in_time: string | null;

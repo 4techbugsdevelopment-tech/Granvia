@@ -275,6 +275,8 @@ model EmployerProfile {
 model GuardProfile {
   id                       String    @id @default(uuid()) @db.NVarChar(36)
   userId                   String    @unique @map("user_id") @db.NVarChar(36)
+  employeeNumber           BigInt    @default(dbgenerated("(NEXT VALUE FOR [dbo].[guard_profile_employee_number_seq])")) @map("employee_number")
+  employeeId               String    @unique(map: "guard_profiles_employee_id_unique") @default(dbgenerated()) @map("employee_id") @db.NVarChar(30)
   subAdminId               String?   @map("sub_admin_id") @db.NVarChar(36)
   fullName                 String?   @map("full_name")
   mobile                   String?
@@ -455,6 +457,7 @@ model JobPost {
   qualificationRequired      String?   @map("qualification_required")
   salaryAmount               Decimal?  @map("salary_amount") @db.Decimal(12, 2)
   paymentType                String?   @map("payment_type")
+  customPaymentDays          Int?      @map("custom_payment_days")
   dutyHours                  String?   @map("duty_hours")
   shiftType                  String?   @map("shift_type")
   startDate                  DateTime? @map("start_date") @db.Date
@@ -908,6 +911,7 @@ model JobApplication {
   @@index([jobId])
   @@index([guardUserId])
   @@index([employerUserId])
+  @@unique([jobId, guardUserId], map: "job_applications_job_guard_unique")
   @@map("job_applications")
 }
 
@@ -934,15 +938,41 @@ model InterviewRequest {
   requestType    String    @default("Phone Call") @map("request_type")
   preferredDate  DateTime? @map("preferred_date") @db.Date
   preferredTime  String?   @map("preferred_time")
+  scheduledAt    DateTime? @map("scheduled_at")
   message        String?   @db.NVarChar(Max)
-  status         String    @default("requested")
+  status         String    @default("pending")
+  feedback       String?   @db.NVarChar(Max)
+  outcome        String?   @db.NVarChar(120)
+  cancelledAt    DateTime? @map("cancelled_at")
+  completedAt    DateTime? @map("completed_at")
+  createdByUserId String?  @map("created_by_user_id") @db.NVarChar(36)
+  updatedByUserId String?  @map("updated_by_user_id") @db.NVarChar(36)
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at")
 
   job JobPost? @relation(fields: [jobId], references: [id])
+  auditEvents InterviewRequestAudit[]
 
   @@index([employerUserId])
+  @@index([guardUserId, status])
+  @@index([applicationId])
   @@map("interview_requests")
+}
+
+model InterviewRequestAudit {
+  id                 String           @id @default(uuid()) @db.NVarChar(36)
+  interviewRequestId String           @map("interview_request_id") @db.NVarChar(36)
+  actorUserId        String?          @map("actor_user_id") @db.NVarChar(36)
+  action             String           @db.NVarChar(80)
+  oldStatus          String?          @map("old_status") @db.NVarChar(30)
+  newStatus          String?          @map("new_status") @db.NVarChar(30)
+  snapshot           String?          @db.NVarChar(Max)
+  createdAt          DateTime         @default(now()) @map("created_at")
+  interviewRequest   InterviewRequest @relation(fields: [interviewRequestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([interviewRequestId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@map("interview_request_audits")
 }
 
 model JobOffer {
@@ -1245,7 +1275,10 @@ model Payment {
   employerUserId String?   @map("employer_user_id") @db.NVarChar(36)
   jobId          String?   @map("job_id") @db.NVarChar(36)
   applicationId  String?   @map("application_id") @db.NVarChar(36)
-  attendanceId   String?   @map("attendance_id") @db.NVarChar(36)
+  // SQL Server migration 20260913100000 implements this as a filtered unique
+  // index (WHERE attendance_id IS NOT NULL). Prisma cannot express the filter;
+  // keep the mapped name aligned and never replace migrations with db push.
+  attendanceId   String?   @unique(map: "payments_attendance_id_unique") @map("attendance_id") @db.NVarChar(36)
   amount         Decimal   @default(0) @db.Decimal(12, 2)
   paymentMethod  String?   @map("payment_method")
   paymentStatus  String    @default("pending") @map("payment_status")
@@ -1257,7 +1290,7 @@ model Payment {
 
   @@index([employerUserId])
   @@index([guardUserId])
-  @@index([attendanceId])
+  @@index([attendanceId], map: "payments_attendance_id_idx")
   @@map("payments")
 }
 
@@ -1267,6 +1300,8 @@ model PayrollPeriod {
   label           String       @db.NVarChar(120)
   periodStart     DateTime     @map("period_start") @db.Date
   periodEnd       DateTime     @map("period_end") @db.Date
+  paymentFrequency String?     @map("payment_frequency") @db.NVarChar(30)
+  customDurationDays Int?      @map("custom_duration_days")
   status          String       @default("open") @db.NVarChar(30)
   createdByUserId String       @map("created_by_user_id") @db.NVarChar(36)
   closedAt        DateTime?    @map("closed_at")
@@ -1329,6 +1364,7 @@ model PayrollResult {
   employerCost             Decimal               @map("employer_cost") @db.Decimal(12, 2)
   status                   String                @default("draft") @db.NVarChar(30)
   originalResultId         String?               @map("original_result_id") @db.NVarChar(36)
+  regularPeriodKey         String?               @map("regular_period_key") @db.NVarChar(120)
   createdAt                DateTime              @default(now()) @map("created_at")
   updatedAt                DateTime              @default(now()) @updatedAt @map("updated_at")
   run                      PayrollRun            @relation(fields: [runId], references: [id], onDelete: Cascade, onUpdate: NoAction)
@@ -1342,6 +1378,7 @@ model PayrollResult {
   @@index([guardUserId, createdAt])
   @@index([jobId, createdAt])
   @@index([lwfPolicyVersionId, lwfContributionPeriodKey])
+  @@index([regularPeriodKey], map: "payroll_results_regular_period_key_idx")
   @@map("payroll_results")
 }
 

@@ -37,7 +37,7 @@ const columns: Partial<Record<AdminReportKind, Column[]>> = {
   'employer-verification': col(['id', 'Employer ID'], ['name', 'Employer'], ['created_at', 'Registered date'], ['account_status', 'Account'], ['profile_status', 'Profile'], ['verification_status', 'Overall verification'], ['aadhaar_status', 'Aadhaar'], ['city', 'City'], ['state', 'State'], ['sub_admin', 'Sub Admin'], ['sales', 'Sales Executive'], ['companies', 'Companies'], ['sites', 'Sites'], ['jobs', 'Jobs']),
   'company-verification': col(['id', 'Company ID'], ['employer', 'Employer'], ['company', 'Company'], ['created_at', 'Created date'], ['account_status', 'Account'], ['verification_status', 'Verification'], ['city', 'City'], ['state', 'State'], ['sites', 'Sites'], ['jobs', 'Jobs'], ['documents', 'Documents'], ['remarks', 'Remarks'], ['rejection_reason', 'Rejection reason']),
   'company-documents': col(['id', 'Document ID'], ['employer', 'Employer'], ['company', 'Company'], ['document_type', 'Document type'], ['created_at', 'Uploaded date'], ['verification_status', 'Review status'], ['remarks', 'Remarks'], ['rejection_reason', 'Rejection reason']),
-  'associate-verification': col(['id', 'Associate ID'], ['name', 'Associate'], ['associate_type', 'Associate type'], ['created_at', 'Registered date'], ['account_status', 'Account'], ['verification_status', 'Overall verification'], ['aadhaar_status', 'Aadhaar'], ['police_status', 'Police'], ['city', 'City'], ['state', 'State'], ['sub_admin', 'Sub Admin'], ['documents', 'Uploaded documents'], ['agreement_version', 'Current agreement version'], ['agreement_status', 'Current agreement status']),
+  'associate-verification': col(['employee_id', 'Employee ID'], ['name', 'Associate'], ['associate_type', 'Associate type'], ['created_at', 'Registered date'], ['account_status', 'Account'], ['verification_status', 'Overall verification'], ['aadhaar_status', 'Aadhaar'], ['police_status', 'Police'], ['city', 'City'], ['state', 'State'], ['sub_admin', 'Sub Admin'], ['documents', 'Uploaded documents'], ['agreement_version', 'Current agreement version'], ['agreement_status', 'Current agreement status']),
   'associate-documents': col(['id', 'Document ID'], ['associate', 'Associate'], ['document_type', 'Document type'], ['created_at', 'Uploaded date'], ['reviewed_at', 'Reviewed date'], ['status', 'Review status'], ['reviewer', 'Reviewer'], ['remarks', 'Remarks']),
   'attendance-audit': col(['id', 'Event ID'], ['event_type', 'Event type'], ['event_at', 'Event time'], ['attendance_date', 'Attendance date'], ['actor', 'Actor'], ['actor_role', 'Actor role'], ['associate', 'Associate'], ['employer', 'Employer'], ['job', 'Job'], ['site', 'Site'], ['attendance_id', 'Attendance ID'], ['exception_id', 'Exception ID'], ['remarks', 'Remarks']),
 };
@@ -152,7 +152,7 @@ export async function adminReport(db: Db, actor: ReportActor | undefined, kind: 
     if (kind === 'associate-verification') {
       dateSpec = date(q, { registered: ['createdAt', 'timestamp'] }, 'registered'); tableName = 'user'; statusField = 'accountStatus';
       where = { ...userWhere, ...dateSpec.where, ...(q.status ? { accountStatus: q.status } : {}) };
-      select = { id: true, fullName: true, profileType: true, createdAt: true, accountStatus: true, guardProfile: { select: { city: true, state: true, subAdminId: true, verificationStatus: true, aadhaarStatus: true, policeVerificationStatus: true } } };
+      select = { id: true, fullName: true, profileType: true, createdAt: true, accountStatus: true, guardProfile: { select: { employeeId: true, city: true, state: true, subAdminId: true, verificationStatus: true, aadhaarStatus: true, policeVerificationStatus: true } } };
     } else {
       const guards = await db.user.findMany({ where: userWhere, select: { id: true } });
       dateSpec = date(q, { uploaded: ['createdAt', 'timestamp'], reviewed: ['reviewedAt', 'timestamp'] }, 'uploaded'); tableName = 'guardDocument'; statusField = 'status';
@@ -218,7 +218,7 @@ export async function adminReport(db: Db, actor: ReportActor | undefined, kind: 
       }
       catch (error) { if (!isMissing(error)) throw error; warnings.push({ code: 'missing_schema', section: 'agreements', message: 'Current onboarding agreement data is unavailable because a server database update is missing.' }); }
       rows = rows.map((r, i) => { const p = object(page[i].guardProfile), agreement = currentAgreements.find(a => a.associatePartnerId === r.id && a.currentKey === r.id);
-        return { ...r, city: scalar(p.city), state: scalar(p.state), sub_admin: names.get(String(p.subAdminId)) ?? null,
+        return { ...r, employee_id: scalar(p.employeeId), city: scalar(p.city), state: scalar(p.state), sub_admin: names.get(String(p.subAdminId)) ?? null,
           verification_status: scalar(p.verificationStatus), aadhaar_status: scalar(p.aadhaarStatus), police_status: scalar(p.policeVerificationStatus), documents: documentCounts.get(String(r.id)) ?? 0,
           agreement_version: agreement?.agreementVersion ?? null, agreement_status: agreement?.status ?? null }; });
       if (page.some(r => !r.guardProfile)) warnings.push({ code: 'missing_profile', section: 'profiles', message: 'Some Associates do not have a profile. Verification fields are unknown.' });

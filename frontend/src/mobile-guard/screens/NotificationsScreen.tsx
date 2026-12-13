@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Bell, Briefcase, Wallet, ShieldCheck, Info, CheckCheck, Loader2, RefreshCw } from 'lucide-react';
-import { downloadHiringDocument, listMyNotifications, markNotificationRead, type HiringDocument } from '../../services/notificationService';
+import { downloadHiringDocument, listMyNotifications, markNotificationRead, resolveNotificationDestination, type HiringDocument } from '../../services/notificationService';
 
 type Kind = 'job' | 'payment' | 'verification' | 'system';
 
@@ -123,12 +123,13 @@ function mapNotification(n: any): NotificationItem {
   };
 }
 
-export default function NotificationsScreen() {
+export default function NotificationsScreen({ onNavigate }: { onNavigate?: (screen: string) => void }) {
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [employerDetails, setEmployerDetails] = useState<EmployerNotificationDetails | null>(null);
+  const [navigationNotice, setNavigationNotice] = useState('');
 
   const load = async (manual = false) => {
     if (manual) setRefreshing(true); else setLoading(true);
@@ -165,6 +166,22 @@ export default function NotificationsScreen() {
 
   const unread = items.filter((n) => !n.read).length;
 
+  const openNotification = async (notification: NotificationItem) => {
+    await markRead(notification.id);
+    if (!onNavigate) return;
+    try {
+      const resolved = await resolveNotificationDestination(notification.id);
+      if (!resolved.available || !resolved.destination) {
+        setNavigationNotice(resolved.reason || 'The linked record is unavailable.');
+        return;
+      }
+      setNavigationNotice('');
+      onNavigate(resolved.destination.page);
+    } catch {
+      setNavigationNotice('The linked record could not be opened.');
+    }
+  };
+
   return (
     <div className="pb-6">
       <div
@@ -184,6 +201,7 @@ export default function NotificationsScreen() {
       </div>
 
       <div className="px-4 mt-4 space-y-2">
+        {navigationNotice && <p role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-800">{navigationNotice}</p>}
         {loading && (
           <div className="text-center py-16 text-gray-400">
             <Loader2 size={28} className="mx-auto mb-3 animate-spin opacity-60" />
@@ -201,7 +219,7 @@ export default function NotificationsScreen() {
         {!loading && !error && items.map((n, i) => (
           <motion.div
             key={n.id}
-            onClick={() => void markRead(n.id)}
+            onClick={() => void openNotification(n)}
             className="w-full flex gap-3 items-start rounded-2xl p-4 text-left"
             style={{ background: n.read ? 'white' : '#f0f6ff', boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }}
             initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.05 }}

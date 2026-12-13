@@ -6,6 +6,7 @@ import { PageHeader, StatTile, Table, Pill } from './_adminUi';
 import { getAdminAttendance, AdminAttendance, AdminAttendanceAuditEvent, updateAdminAttendanceStatus } from '../../services/reportService';
 import { getErrorMessage } from '../../services/apiErrors';
 import { distanceKm } from '../../lib/geoUtils';
+import AttendanceAssociateCell from '../../components/attendance/AttendanceAssociateCell';
 
 const tone = (s: string) =>
   s === 'verified' || s === 'approved' ? 'green' : s === 'pending_verification' ? 'amber' : s === 'rejected' ? 'red' : 'blue';
@@ -176,10 +177,10 @@ export default function AttendanceAdmin() {
             <StatTile label="Pending Verification" value={String(stats?.pending ?? 0)} color="#854d0e" />
           </div>
 
-          <Table headers={['Associate', 'Site', 'Date', 'In', 'Check-in Location', 'Out', 'Check-out Location', 'Hours', 'Status', 'Settlement', 'Audit', 'Actions']}>
+          <Table headers={['Associate / allocation', 'Site', 'Date', 'In', 'Check-in Location', 'Out', 'Check-out Location', 'Hours', 'Status', 'Settlement', 'Audit', 'Actions']}>
             {records.map((r) => (
               <tr key={r.id} className="border-b border-gray-50 hover:bg-gray-50/60">
-                <td className="px-4 py-3.5 text-sm font-semibold text-gray-900">{r.guard_profile?.full_name ?? '—'}</td>
+                <td className="px-4 py-3.5"><AttendanceAssociateCell record={r} /></td>
                 <td className="px-4 py-3.5 text-sm text-gray-600">{r.job?.site?.site_name ?? '—'}</td>
                 <td className="px-4 py-3.5 text-xs text-gray-500">
                   {r.attendance_date ? new Date(r.attendance_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '—'}
@@ -197,7 +198,7 @@ export default function AttendanceAdmin() {
                 <td className="px-4 py-3.5 text-sm">
                   {r.settlement ? (
                     <div>
-                      <div className="font-bold text-gray-900">{Number(r.settlement.amount).toLocaleString('en-IN')} GC</div>
+                      <div className="font-bold text-gray-900">{Number(r.settlement.amount).toLocaleString('en-IN')} 🪙</div>
                       <div className="text-xs text-blue-700 capitalize">{r.settlement.payment_status}</div>
                     </div>
                   ) : <span className="text-xs text-gray-400">Not settled</span>}

@@ -87,10 +87,10 @@ export async function employerReportOptions(db: Db, actor: ReportActor | undefin
       warnings.push('Some Associate filter options are unavailable because a server update is missing.');
     }
   }
-  const associates = await readInChunks([...guardIds], batch => db.user.findMany({ where: { id: { in: batch }, role: 'guard' }, select: { id: true, fullName: true }, orderBy: [{ fullName: 'asc' }, { id: 'asc' }] }));
+  const associates = await readInChunks([...guardIds], batch => db.user.findMany({ where: { id: { in: batch }, role: 'guard' }, select: { id: true, fullName: true, guardProfile: { select: { employeeId: true } } }, orderBy: [{ fullName: 'asc' }, { id: 'asc' }] }));
   const types = await db.associateType.findMany({ select: { code: true, name: true }, orderBy: { name: 'asc' } });
   return { jobs: jobs.map(j => ({ id: j.id, label: j.title, siteId: j.siteId })), sites: sites.map(s => ({ id: s.id, label: s.siteName })),
-    associates: associates.map(a => ({ id: a.id, label: a.fullName })), types: types.map(t => ({ id: t.code, label: t.name })), warnings: [...new Set(warnings)] };
+    associates: associates.map(a => ({ id: a.id, employee_id: a.guardProfile?.employeeId ?? null, label: a.guardProfile?.employeeId ? `${a.guardProfile.employeeId} · ${a.fullName}` : a.fullName })), types: types.map(t => ({ id: t.code, label: t.name })), warnings: [...new Set(warnings)] };
 }
 
 /** Called inside a read transaction. Every delegate used here is read-only. */

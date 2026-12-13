@@ -8,6 +8,8 @@ export type AssociateProfile = {
     records: Array<Record<string, any>>;
   };
   documents: Array<Record<string, any>>;
+  interviews: Array<Record<string, any>>;
+  salary: { summary: { payroll_results: number; finalized_results: number; finalized_net_total: string; completed_wallet_payouts: number }; payroll_results: Array<Record<string, any>> };
   scope: { employer_restricted: boolean; employer_user_id: string | null };
 };
 

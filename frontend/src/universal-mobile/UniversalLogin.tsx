@@ -170,7 +170,7 @@ function ActionButton({ label, disabled = false }: { label: string; disabled?: b
 }
 
 export default function UniversalLogin({ onLogin }: UniversalLoginProps) {
-  const [mode, setMode] = useState<AuthMode>('login');
+  const [mode, setMode] = useState<AuthMode>(() => new URLSearchParams(window.location.search).get('mode') === 'register' ? 'register' : 'login');
   const [registerRole, setRegisterRole] = useState<RegisterRole>('employer');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');

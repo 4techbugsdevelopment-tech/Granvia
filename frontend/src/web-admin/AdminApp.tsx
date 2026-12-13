@@ -234,7 +234,7 @@ export default function AdminApp({ onLogout }: AdminAppProps) {
           </div>
           <div className="flex items-center gap-3">
             {profile?.role === 'admin_employee' && managedCompanies.length > 0 && <label className="flex min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5"><Building2 size={15} className="hidden shrink-0 text-slate-500 sm:block"/><span className="sr-only">Working company</span><select aria-label="Working company" value={managedCompanyId} onChange={event => switchManagedCompany(event.target.value)} className="w-32 truncate bg-transparent text-sm font-semibold text-slate-700 outline-none sm:w-auto sm:max-w-52">{managedCompanies.map(company => <option key={company.id} value={company.id}>{company.name}</option>)}</select></label>}
-            <NotificationBell />
+            <NotificationBell onNavigate={destination => navigate(destination.page as AdminPage)} />
             <div className="flex items-center gap-2.5">
               <div
                 className="w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold text-white"

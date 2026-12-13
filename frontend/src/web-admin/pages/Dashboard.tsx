@@ -15,6 +15,7 @@ import { listAllJobsForAdmin } from '../../services/jobService';
 import { getAdminReportCounts, AdminReportCounts } from '../../services/reportService';
 import type { AdminPage } from '../Sidebar';
 import DashboardTransactions from '../../components/dashboard/DashboardTransactions';
+import { getAdminDashboardOverview, type DashboardSite } from '../../services/dashboardOverviewService';
 
 function AnimatedCounter({ target, prefix = '', suffix = '' }: { target: number; prefix?: string; suffix?: string }) {
   const [count, setCount] = useState(0);
@@ -49,12 +50,14 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   const [counts, setCounts] = useState<AdminReportCounts | null>(null);
   const [guards, setGuards] = useState<Guard[]>([]);
   const [jobs, setJobs] = useState<any[]>([]);
+  const [sites, setSites] = useState<DashboardSite[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     getAdminReportCounts().then(setCounts).catch(e => setError(e?.response?.data?.message || e.message));
     if (canOpenAdminPage(profile, 'guards')) listGuards().then(setGuards).catch(() => {});
     if (canOpenAdminPage(profile, 'jobs')) listAllJobsForAdmin().then(data => setJobs(data ?? [])).catch(() => {});
+    getAdminDashboardOverview().then(data => setSites(data.sites ?? [])).catch(() => {});
   }, [profile]);
 
   const activeGuards = guards.filter(g => g.status === 'Active').length;
@@ -312,29 +315,15 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         <div className="flex items-center justify-between mb-4">
           <h2 className="font-bold text-gray-900 flex items-center gap-2">
             <MapPin size={16} style={{ color: '#8b1a1a' }} />
-            Associate & Site Map
+            Registered Sites Map
           </h2>
           <div className="flex gap-3 text-xs text-gray-400">
-            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-green-600 inline-block" /> Associates</span>
-            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-red-700 inline-block" /> Sites</span>
-            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" /> Jobs</span>
+            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-red-700 inline-block" /> {sites.filter(site => site.has_valid_coordinates).length} mapped sites</span>
+            {sites.some(site => !site.has_valid_coordinates) && <span>{sites.filter(site => !site.has_valid_coordinates).length} without valid coordinates</span>}
           </div>
         </div>
         <AdminOverviewMap
-          guards={guards.map(g => ({
-            id: g.id,
-            name: g.fullName,
-            city: g.city,
-            latitude: g.latitude ? Number(g.latitude) : null,
-            longitude: g.longitude ? Number(g.longitude) : null,
-          }))}
-          jobs={activeJobs.map(j => ({
-            id: j.id,
-            title: j.title,
-            company: j.employer_companies?.company_name ?? '',
-            latitude: j.company_sites?.latitude ?? null,
-            longitude: j.company_sites?.longitude ?? null,
-          }))}
+          sites={sites}
           mapHeight={380}
         />
       </motion.div>

@@ -361,6 +361,7 @@ export default function ProfileScreen() {
           </motion.label>
           <div className="min-w-0 flex-1">
             <h1 className="text-white font-bold text-xl truncate">{fullName}</h1>
+            <p className="mt-0.5 text-xs font-mono text-blue-100">{guardProfile?.employee_id ?? 'Employee ID pending'}</p>
             <div className="flex items-center gap-1.5 mt-2">
               <motion.div
                 className="w-2 h-2 rounded-full"

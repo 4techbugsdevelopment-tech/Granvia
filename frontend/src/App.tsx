@@ -18,6 +18,8 @@ import OperationsApp from './operations/OperationsApp';
 import FinanceAuth from './finance/FinanceAuth';
 import FinanceApp from './finance/FinanceApp';
 import UniversalMobileApp from './universal-mobile/UniversalMobileApp';
+import PortalLoginScreen from './components/auth/PortalLoginScreen';
+import { desktopPortalForRole } from './lib/universalAuthRouting';
 import SmtpTestPage from './pages/dev/SmtpTestPage';
 import {
   UNIVERSAL_APP_BASE_PATH,
@@ -38,11 +40,11 @@ const PORTALS = [
   { mode: 'sales', emoji: '📈', title: 'Sales Executive', subtitle: 'Client & Discount Management', desc: 'Manage clients, post jobs & apply discounts', bg: 'rgba(124,58,237,0.12)', border: 'rgba(124,58,237,0.3)' },
   { mode: 'subadmin', emoji: '🗂️', title: 'Sub Admin', subtitle: 'Regional Operations', desc: 'Manage company, staff, clients & associates', bg: 'rgba(13,148,136,0.12)', border: 'rgba(13,148,136,0.3)' },
   { mode: 'operations', emoji: '📋', title: 'Operations', subtitle: 'Hiring & Onboarding', desc: 'Process applicants, interviews and onboarding', bg: 'rgba(14,116,144,0.12)', border: 'rgba(14,116,144,0.3)' },
-  { mode: 'finance', emoji: 'GC', title: 'Finance', subtitle: 'Withdrawals & Payouts', desc: 'Review Associate withdrawal and payout requests', bg: 'rgba(22,101,52,0.12)', border: 'rgba(22,101,52,0.3)' },
+  { mode: 'finance', emoji: '🪙', title: 'Finance', subtitle: 'Withdrawals & Payouts', desc: 'Review Associate withdrawal and payout requests', bg: 'rgba(22,101,52,0.12)', border: 'rgba(22,101,52,0.3)' },
   { mode: 'app', emoji: '🚀', title: 'Universal Mobile App', subtitle: 'One app · every role', desc: 'Single login for Associates, Employers, Sales & Sub Admins (APK)', bg: 'rgba(37,99,235,0.12)', border: 'rgba(37,99,235,0.3)' },
 ] as const;
 
-type AppMode = 'landing' | 'admin' | 'mobile' | 'employer' | 'sales' | 'subadmin' | 'operations' | 'finance' | 'app';
+type AppMode = 'login' | 'landing' | 'admin' | 'mobile' | 'employer' | 'sales' | 'subadmin' | 'operations' | 'finance' | 'app';
 type AdminState = 'splash' | 'login' | 'dashboard';
 type MobileState = 'splash' | 'login' | 'app';
 type EmployerState = 'login' | 'app';
@@ -53,18 +55,11 @@ type GranviaWindow = Window & {
 };
 
 function getModeForRole(role: string | undefined): AppMode | null {
-  if (!role) return null;
-  if (role === 'super_admin' || role === 'admin_employee') return 'admin';
-  if (role === 'guard') return 'mobile';
-  if (role === 'employer' || role === 'employer_employee') return 'employer';
-  if (role === 'sales_executive') return 'sales';
-  if (role === 'sub_admin') return 'subadmin';
-  if (role === 'operations') return 'operations';
-  if (role === 'finance') return 'finance';
-  return null;
+  return desktopPortalForRole(role)?.mode ?? null;
 }
 
 function getModeFromPath(pathname: string): AppMode {
+  if (pathname === '/login' || pathname.startsWith('/login/')) return 'login';
   if (pathname === '/home-1' || pathname.startsWith('/home-1/')) return 'landing';
   if (pathname === '/app' || pathname.startsWith('/app/')) return 'app';
   if (pathname === UNIVERSAL_APP_BASE_PATH || pathname.startsWith(`${UNIVERSAL_APP_BASE_PATH}/`)) return 'app';
@@ -79,6 +74,7 @@ function getModeFromPath(pathname: string): AppMode {
 }
 
 function getPathForMode(mode: AppMode): string {
+  if (mode === 'login') return '/login';
   if (mode === 'landing') return '/home-1';
   if (mode === 'app') return UNIVERSAL_APP_BASE_PATH;
   if (mode === 'admin') return '/admin';
@@ -330,6 +326,11 @@ function AppShell() {
     if (nextMode === 'finance') setFinanceState(profile?.role === 'finance' ? 'app' : 'login');
   };
 
+  const returnToUniversalLogin = () => {
+    setMode('login');
+    setPathForMode('login', true);
+  };
+
   useEffect(() => {
     if (authLoading) return;
     const applyRoute = () => {
@@ -377,6 +378,11 @@ function AppShell() {
       const routeMode = getModeFromPath(normalizeUniversalAppPath(window.location.pathname));
       if (routeMode === 'app') {
         setMode('app');
+        return;
+      }
+      if (!profile) {
+        setMode('login');
+        if (routeMode !== 'login') setPathForMode('login', true);
         return;
       }
       if (routeMode === 'admin') {
@@ -463,6 +469,18 @@ function AppShell() {
 
   if (mode === 'landing') return <LandingPage onSelect={handleModeSelect} />;
 
+  if (mode === 'login') {
+    return (
+      <PortalLoginScreen
+        title="Granvia Universal Login"
+        subtitle="One secure login for every authorized workspace"
+        onLogin={() => undefined}
+        onBackToLanding={() => { window.location.assign('/universal-app/login?mode=register'); }}
+        backLabel="Register Employer or Associate"
+      />
+    );
+  }
+
   if (mode === 'app') {
     return (
       <MobileFrame desktopPreview={false}>
@@ -482,7 +500,7 @@ function AppShell() {
         )}
         {adminState === 'dashboard' && (
           <motion.div key="admin-dash" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-            <AdminApp onLogout={() => { setAdminState('login'); setMode('admin'); setPathForMode('admin', true); }} />
+            <AdminApp onLogout={returnToUniversalLogin} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -501,7 +519,7 @@ function AppShell() {
           )}
           {mobileState === 'app' && (
             <motion.div key="mob-app" className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-              <MobileApp onLogout={() => { setMobileState('login'); setMode('mobile'); setPathForMode('mobile', true); }} />
+              <MobileApp onLogout={returnToUniversalLogin} />
             </motion.div>
           )}
         </AnimatePresence>
@@ -520,8 +538,8 @@ function AppShell() {
         {employerState === 'app' && (
           <motion.div key="emp-app" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
             {profile?.role === 'employer_employee'
-              ? <CompanyEmployeeApp onLogout={() => { setEmployerState('login'); setMode('employer'); setPathForMode('employer', true); }} />
-              : <EmployerApp onLogout={() => { setEmployerState('login'); setMode('employer'); setPathForMode('employer', true); }} />}
+              ? <CompanyEmployeeApp onLogout={returnToUniversalLogin} />
+              : <EmployerApp onLogout={returnToUniversalLogin} />}
           </motion.div>
         )}
       </AnimatePresence>
@@ -538,7 +556,7 @@ function AppShell() {
         )}
         {salesState === 'app' && (
           <motion.div key="sales-app" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-            <SalesApp onLogout={() => { setSalesState('login'); setMode('sales'); setPathForMode('sales', true); }} />
+            <SalesApp onLogout={returnToUniversalLogin} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -555,7 +573,7 @@ function AppShell() {
         )}
         {subAdminState === 'app' && (
           <motion.div key="sub-app" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-            <SubAdminApp onLogout={() => { setSubAdminState('login'); setMode('subadmin'); setPathForMode('subadmin', true); }} />
+            <SubAdminApp onLogout={returnToUniversalLogin} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -565,14 +583,14 @@ function AppShell() {
   if (mode === 'operations') {
     return <AnimatePresence mode="wait">{operationsState === 'login'
       ? <motion.div key="operations-login" initial={{ opacity: 0 }} animate={{ opacity: 1 }}><OperationsAuth onLogin={() => setOperationsState('app')} onBackToLanding={() => openPortal('landing')} /></motion.div>
-      : <motion.div key="operations-app" initial={{ opacity: 0 }} animate={{ opacity: 1 }}><OperationsApp onLogout={() => { setOperationsState('login'); setMode('operations'); setPathForMode('operations', true); }} /></motion.div>}
+      : <motion.div key="operations-app" initial={{ opacity: 0 }} animate={{ opacity: 1 }}><OperationsApp onLogout={returnToUniversalLogin} /></motion.div>}
     </AnimatePresence>;
   }
 
   if (mode === 'finance') {
     return <AnimatePresence mode="wait">{financeState === 'login'
       ? <motion.div key="finance-login" initial={{ opacity: 0 }} animate={{ opacity: 1 }}><FinanceAuth onLogin={() => setFinanceState('app')} onBackToLanding={() => openPortal('landing')} /></motion.div>
-      : <motion.div key="finance-app" initial={{ opacity: 0 }} animate={{ opacity: 1 }}><FinanceApp onLogout={() => { setFinanceState('login'); setMode('finance'); setPathForMode('finance', true); }} /></motion.div>}
+      : <motion.div key="finance-app" initial={{ opacity: 0 }} animate={{ opacity: 1 }}><FinanceApp onLogout={returnToUniversalLogin} /></motion.div>}
     </AnimatePresence>;
   }
 
@@ -582,7 +600,7 @@ function AppShell() {
 function App() {
   const path = normalizePath(window.location.pathname);
   if (path === '/' && !isApkMode()) {
-    window.location.replace('/admin');
+    window.location.replace('/login');
     return null;
   }
   if (path === '/smtp-test' || path === '/test-smtp') {

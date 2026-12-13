@@ -24,14 +24,16 @@ import { listMyCompanies, createCompany, updateCompany, deleteCompany } from '..
 import { listCompanySites, createCompanySite, updateCompanySite, deleteCompanySite } from '../services/siteService';
 import { listEmployerJobs, createJobPost, updateJobPost, deleteJobPost } from '../services/jobService';
 import { listEmployerApplications, updateApplicationStatus, declareAssociateAadhaar, scheduleApplicationInterview, decideLeaveRequest, releaseHiredAssociate } from '../services/applicationService';
-import { listEmployerAttendance, listEmployerAttendanceRequests, updateAttendanceRequestStatus, updateAttendanceStatus } from '../services/attendanceService';
+import { getEmployerAttendanceOptions, getEmployerAttendancePage, listEmployerAttendance, listEmployerAttendanceRequests, updateAttendanceRequestStatus, updateAttendanceStatus } from '../services/attendanceService';
 import { listEmployerPayments, listEmployerInvoices, createPaymentRecord, requestCashPaymentOtp, confirmCashPaymentOtp } from '../services/paymentService';
 import { createEmployerWalletRechargeRequest, getEmployerWallet, listEmployerWalletRechargeRequests, listWalletTransactions, type WalletRechargeRequest } from '../services/walletService';
 import {
-  listInterviewRequests, createInterviewRequest, updateInterviewRequest,
+  listInterviewRequests, updateInterviewRequest,
   listJobOffers, createJobOffer, updateJobOffer,
   listAgreements, createAgreement, updateAgreement,
+  type InterviewRequestRecord,
 } from '../services/hiringService';
+import { getAssociateContact, type DiscoveryContactResponse } from '../services/associateDiscoveryService';
 import { listCompanyDocuments, createDocumentRecord, updateDocumentRecord, deleteDocumentRecord } from '../services/documentService';
 import {
   distanceKm,
@@ -56,8 +58,11 @@ import { companyLogoUrl, employerLogoUrl, previewUrl } from '../lib/fileUrls';
 import SalaryStructurePanel, { validateSalaryDraft, type SalaryPaymentFrequency } from '../components/salary/SalaryStructurePanel';
 import MinimumWagePanel from '../components/salary/MinimumWagePanel';
 import DashboardTransactions from '../components/dashboard/DashboardTransactions';
+import AdminOverviewMap from '../components/map/AdminOverviewMap';
+import { getEmployerDashboardOverview, type DashboardActivity } from '../services/dashboardOverviewService';
 import { formatGC } from '../components/currency/CurrencyAmount';
 import { createDefaultSalaryStructure, salaryDraftFromRecord, type SalaryStructureDraft } from '../services/salaryStructureService';
+import AttendanceAssociateCell from '../components/attendance/AttendanceAssociateCell';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -213,7 +218,7 @@ export default function EmployerApp({ onLogout, layout = 'desktop' }: EmployerAp
       case 'wallet':      return <WalletPage key={refresh} />;
       case 'invoices':    return activeCompany ? <InvoicesPage company={activeCompany} /> : <CompanyRequired onNavigate={setPage} />;
       case 'reports':     return <EmployerReportingHub company={activeCompany} key={activeCompany?.id ?? 'account'} onSelectCompany={() => setPage('companies')} />;
-      case 'available-guards': return <AvailableGuardsPage />;
+      case 'available-guards': return activeCompany ? <AvailableGuardsPage company={activeCompany} /> : <CompanyRequired onNavigate={setPage} />;
       case 'feedback':    return <FeedbackPage />;
       case 'settings':    return <LwfSettingsPage />;
       default:            return <StaticInfoPage title={pageTitles[page]} />;
@@ -234,7 +239,7 @@ export default function EmployerApp({ onLogout, layout = 'desktop' }: EmployerAp
         brandLogoUrl={employerBrandLogoUrl}
         headerRight={(
           <div className="flex items-center gap-1">
-            <NotificationBell />
+            <NotificationBell onNavigate={destination => setPage(destination.page as EmployerPage)} />
             {aadhaarVerified && companies.length > 1 && (
               <select
                 value={activeCompany?.id ?? ''}
@@ -312,7 +317,7 @@ export default function EmployerApp({ onLogout, layout = 'desktop' }: EmployerAp
                 {companies.map((c: any) => <option key={c.id} value={c.id}>{c.company_name}</option>)}
               </select>
             )}
-            <NotificationBell />
+            <NotificationBell onNavigate={destination => setPage(destination.page as EmployerPage)} />
             <div className="hidden sm:block text-right">
               <div className="text-sm font-semibold text-gray-800">{employer.contactPersonName}</div>
               <div className="text-xs text-gray-400">{adminAccess ? 'Super Admin managing employer' : 'Employer'}</div>
@@ -523,6 +528,7 @@ function EmployerDashboard({ employer, company, companies, onNavigate }: { emplo
   const [attendance, setAttendance] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [sites, setSites] = useState<any[]>([]);
+  const [activities, setActivities] = useState<DashboardActivity[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -533,14 +539,15 @@ function EmployerDashboard({ employer, company, companies, onNavigate }: { emplo
       getEmployerWallet().catch(() => null),
       listEmployerAttendance(cid).catch(() => []),
       listEmployerPayments(cid).catch(() => []),
-      cid ? listCompanySites(cid).catch(() => []) : Promise.resolve([]),
-    ]).then(([j, a, w, at, p, s]) => {
+      getEmployerDashboardOverview().catch(() => ({ sites: [], activities: [] })),
+    ]).then(([j, a, w, at, p, overview]) => {
       setJobs(j ?? []);
       setApps(a ?? []);
       setWallet(w);
       setAttendance(at ?? []);
       setPayments(p ?? []);
-      setSites(s ?? []);
+      setSites(overview.sites ?? []);
+      setActivities(overview.activities ?? []);
     }).finally(() => setLoading(false));
   }, [company?.id]);
 
@@ -583,7 +590,7 @@ function EmployerDashboard({ employer, company, companies, onNavigate }: { emplo
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-lg font-bold text-gray-900">Deposit required</h3>
-                <p className="mt-2 text-sm text-gray-600">Your deposited wallet balance is below 10,000 GC. Please deposit at least 10,000 GC to post jobs. Super Admin credit is separate and does not count for this requirement.</p>
+                <p className="mt-2 text-sm text-gray-600">Your deposited wallet balance is below 10,000 🪙. Please deposit at least 10,000 🪙 to post jobs. Super Admin credit is separate and does not count for this requirement.</p>
               </div>
               <button onClick={() => setShowDepositAlert(false)} className="grid h-8 w-8 place-items-center rounded-full bg-gray-100 text-gray-500"><X size={16} /></button>
             </div>
@@ -618,6 +625,22 @@ function EmployerDashboard({ employer, company, companies, onNavigate }: { emplo
         <MetricCard label="Closed Jobs"         value={jobs.filter(j => j.status === 'closed').length} icon={<XCircle size={20} />} color="#7c2d12" onClick={() => onNavigate('jobs')} />
       </div>
       <DashboardTransactions role="employer" onOpenUser={(type) => onNavigate(type === 'associate' ? 'applicants' : 'profile')} />
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)]">
+        <Card className="p-5">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+            <div><h3 className="font-bold text-gray-900">Registered Sites Map</h3><p className="mt-1 text-xs text-gray-500">All sites owned by this employer account. Click a marker for company, address, allocation count, and status.</p></div>
+            <span className="text-xs text-gray-400">{sites.filter(site => site.has_valid_coordinates).length} mapped · {sites.filter(site => !site.has_valid_coordinates).length} missing coordinates</span>
+          </div>
+          <AdminOverviewMap sites={sites} mapHeight={390} />
+        </Card>
+        <Card className="p-5">
+          <div className="mb-4 flex items-center justify-between gap-2"><div><h3 className="font-bold text-gray-900">Recent Activity</h3><p className="mt-1 text-xs text-gray-500">Operational changes across your authorized data.</p></div><RefreshCw size={16} className="text-gray-400" /></div>
+          <div className="max-h-[390px] space-y-2 overflow-y-auto pr-1">
+            {activities.map(activity => <button key={activity.id} type="button" onClick={() => onNavigate(activity.destination.page as EmployerPage)} className="w-full rounded-xl border border-gray-100 p-3 text-left hover:border-blue-200 hover:bg-blue-50/40"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs font-semibold text-gray-800">{activity.description}</p>{activity.associated_user && <p className="mt-1 text-[11px] text-gray-500">{activity.associated_user}</p>}</div>{statusBadge(activity.status)}</div><p className="mt-1 text-[10px] text-gray-400">{new Date(activity.occurred_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true })}</p></button>)}
+            {activities.length === 0 && <EmptyState text="No recent activity" />}
+          </div>
+        </Card>
+      </div>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <Card className="p-5">
           <h3 className="font-bold text-gray-900 mb-4">Recent Applications</h3>
@@ -1957,7 +1980,7 @@ function JobFormPage({ employer: _employer, company, onSaved, onBack, onDeposit 
   });
   const [job, setJob] = useState({
     title: '', site_id: '', guards_required: '1', category: 'Associate', guard_type: '',
-    gender_preference: 'Any', experience_required: '0-1 years', qualification_required: '12th Pass', payment_type: 'Monthly',
+    gender_preference: 'Any', experience_required: '0-1 years', qualification_required: '12th Pass', payment_type: 'Monthly', custom_payment_days: '', custom_salary_amount: '',
     duty_hours: '8 hours', shift_type: 'Day', start_date: '', end_date: '',
     required_skills: 'Security,Patrolling', language_requirements: 'Hindi,English',
     police_verification_required: true, uniform_required: true, food_facility: false, accommodation_facility: false,
@@ -2046,9 +2069,14 @@ function JobFormPage({ employer: _employer, company, onSaved, onBack, onDeposit 
 
   const saveJob = async () => {
     const validationErrors = validateJobForm(job as Record<string, string>);
-    const salaryError = validateSalaryDraft(salaryStructure, salaryPaymentFrequency(job.payment_type));
-    if (salaryError) validationErrors.salary_structure = salaryError;
-    if (salaryStructure && !['Monthly', 'Weekly', 'Daily'].includes(job.payment_type)) validationErrors.payment_type = 'Salary structures require Monthly, Weekly or Daily payment type.';
+    if (job.payment_type === 'Custom') {
+      if (!job.start_date) validationErrors.start_date = 'Custom-duration jobs require a commencement date.';
+      if (!Number.isInteger(Number(job.custom_payment_days)) || Number(job.custom_payment_days) < 1 || Number(job.custom_payment_days) > 366) validationErrors.custom_payment_days = 'Enter 1 to 366 days.';
+      if (!(Number(job.custom_salary_amount) > 0)) validationErrors.custom_salary_amount = 'Enter the full Custom-period salary amount.';
+    } else {
+      const salaryError = validateSalaryDraft(salaryStructure, salaryPaymentFrequency(job.payment_type));
+      if (salaryError) validationErrors.salary_structure = salaryError;
+    }
     setJobErrors(validationErrors);
     setJobError('');
     if (Object.keys(validationErrors).length > 0) {
@@ -2056,7 +2084,7 @@ function JobFormPage({ employer: _employer, company, onSaved, onBack, onDeposit 
       return;
     }
     if (!wallet || Number(wallet.deposit_balance ?? 0) < 10000) {
-      setJobError('Please deposit at least 10,000 GC in your wallet before posting a job. Super Admin credit cannot be used for this minimum deposit requirement.');
+      setJobError('Please deposit at least 10,000 🪙 in your wallet before posting a job. Super Admin credit cannot be used for this minimum deposit requirement.');
       onDeposit();
       return;
     }
@@ -2072,7 +2100,7 @@ function JobFormPage({ employer: _employer, company, onSaved, onBack, onDeposit 
         gender_preference: job.gender_preference,
         experience_required: job.experience_required,
         qualification_required: job.qualification_required,
-        salary_structure: salaryStructure,
+        ...(job.payment_type === 'Custom' ? { salary_amount: Number(job.custom_salary_amount), custom_payment_days: Number(job.custom_payment_days) } : { salary_structure: salaryStructure, custom_payment_days: null }),
         payment_type: job.payment_type,
         duty_hours: job.duty_hours,
         shift_type: job.shift_type,
@@ -2158,7 +2186,7 @@ function JobFormPage({ employer: _employer, company, onSaved, onBack, onDeposit 
         <h2 className="text-xl font-bold text-gray-900 mb-4">Post New Job</h2>
         {Number(wallet?.deposit_balance ?? 0) < 10000 && (
           <div className="mb-4 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 sm:flex-row sm:items-center sm:justify-between">
-            <span>Deposited wallet balance is below 10,000 GC. Deposit is required before posting a job.</span>
+            <span>Deposited wallet balance is below 10,000 🪙. Deposit is required before posting a job.</span>
             <button type="button" onClick={onDeposit} className="rounded-lg px-3 py-2 text-xs font-bold text-white" style={{ background: '#0f1e3c' }}>Deposit</button>
           </div>
         )}
@@ -2179,7 +2207,9 @@ function JobFormPage({ employer: _employer, company, onSaved, onBack, onDeposit 
           <Sel label="Gender Preference" value={job.gender_preference} options={['Any', 'Male', 'Female']} onChange={v => setJob({ ...job, gender_preference: v })} />
           <Input label="Experience" value={job.experience_required} onChange={v => setJob({ ...job, experience_required: v })} />
           <Sel label="Qualification" value={job.qualification_required} options={['Any', 'Below 10th', '10th Pass', '12th Pass', 'Graduate', 'Post Graduate']} onChange={v => setJob({ ...job, qualification_required: v })} />
-          <Sel label="Payment Type" value={job.payment_type} error={jobErrors.payment_type} options={['Monthly', 'Weekly', 'Daily']} onChange={v => setJob({ ...job, payment_type: v })} />
+          <Sel label="Payment Type" value={job.payment_type} error={jobErrors.payment_type} options={['Monthly', 'Weekly', 'Daily', 'Custom']} onChange={v => setJob({ ...job, payment_type: v })} />
+          {job.payment_type === 'Custom' && <Input label="Custom duration (days)" value={job.custom_payment_days} error={jobErrors.custom_payment_days} onChange={v => setJob({ ...job, custom_payment_days: v.replace(/\D/g, '') })} />}
+          {job.payment_type === 'Custom' && <Input label="Full Custom-period salary" value={job.custom_salary_amount} error={jobErrors.custom_salary_amount} onChange={v => setJob({ ...job, custom_salary_amount: v.replace(/[^\d.]/g, '') })} />}
           <Input label="Duty Hours" value={job.duty_hours} onChange={v => setJob({ ...job, duty_hours: v })} />
           <Sel label="Shift Type" value={job.shift_type} options={['Day', 'Night', 'Rotational']} onChange={v => setJob({ ...job, shift_type: v })} />
           <Input label="Start Date" type="date" value={job.start_date} error={jobErrors.start_date} onChange={v => setJob({ ...job, start_date: v })} />
@@ -2188,11 +2218,11 @@ function JobFormPage({ employer: _employer, company, onSaved, onBack, onDeposit 
           <Input label="Required Skills" value={job.required_skills} onChange={v => setJob({ ...job, required_skills: v })} />
           <Input label="Languages" value={job.language_requirements} onChange={v => setJob({ ...job, language_requirements: v })} />
         </div>
-        <div className="mt-5">
+        {job.payment_type !== 'Custom' && <div className="mt-5">
           <SalaryStructurePanel value={salaryStructure} onChange={setSalaryStructure} paymentFrequency={salaryPaymentFrequency(job.payment_type)} policyContext={{ state: sites.find(site => site.id === job.site_id)?.state, effective_date: job.start_date || undefined, establishment_type: company.business_type || undefined, employee_category: job.guard_type || undefined }} />
           <MinimumWagePanel scope="employer" state={sites.find(site => site.id === job.site_id)?.state ?? company.state} district={sites.find(site => site.id === job.site_id)?.city ?? company.city} jobRole={job.guard_type} employmentCategory={job.category} effectiveDate={job.start_date} paymentType={job.payment_type} salaryStructure={salaryStructure} />
           {jobErrors.salary_structure && <p className="mt-2 text-sm text-red-600">{jobErrors.salary_structure}</p>}
-        </div>
+        </div>}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-4">
           {([['Police Verification Required', 'police_verification_required'], ['Uniform Required', 'uniform_required'], ['Food Facility', 'food_facility'], ['Accommodation Facility', 'accommodation_facility']] as const).map(([label, key]) => (
             <label key={key} className="flex items-center gap-2 text-sm text-gray-700 rounded-xl bg-gray-50 px-3 py-3">
@@ -2272,6 +2302,8 @@ function JobsPage({ employer: _employer, company, onChanged, onCreate, initialEd
       site_id:             job.site_id ?? '',
       guards_required:     String(job.guards_required ?? 1),
       payment_type:        job.payment_type ?? 'Monthly',
+      custom_payment_days: job.custom_payment_days != null ? String(job.custom_payment_days) : '',
+      custom_salary_amount: job.payment_type === 'Custom' && job.salary_amount != null ? String(job.salary_amount) : '',
       status:              job.status === 'draft' ? 'draft' : 'active',
       shift_type:          job.shift_type ?? 'Day',
       duty_hours:          job.duty_hours ?? '8 hours',
@@ -2287,7 +2319,11 @@ function JobsPage({ employer: _employer, company, onChanged, onCreate, initialEd
   const saveEdit = async () => {
     if (!editingJob) return;
     const validationErrors = validateJobForm(editForm);
-    if (editSalaryStructure) {
+    if (editForm.payment_type === 'Custom') {
+      if (!editForm.start_date) validationErrors.start_date = 'Custom-duration jobs require a commencement date.';
+      if (!(Number(editForm.custom_payment_days) >= 1 && Number(editForm.custom_payment_days) <= 366)) validationErrors.custom_payment_days = 'Enter 1 to 366 days.';
+      if (!(Number(editForm.custom_salary_amount) > 0)) validationErrors.custom_salary_amount = 'Enter the full Custom-period salary amount.';
+    } else if (editSalaryStructure) {
       const salaryError = validateSalaryDraft(editSalaryStructure, salaryPaymentFrequency(editForm.payment_type));
       if (salaryError) validationErrors.salary_structure = salaryError;
       if (!['Monthly', 'Weekly', 'Daily'].includes(editForm.payment_type)) validationErrors.payment_type = 'Salary structures require Monthly, Weekly or Daily payment type.';
@@ -2304,7 +2340,7 @@ function JobsPage({ employer: _employer, company, onChanged, onCreate, initialEd
         title:               editForm.title,
         site_id:             editForm.site_id,
         guards_required:     Number(editForm.guards_required),
-        ...(editSalaryStructure ? { salary_structure: editSalaryStructure } : {}),
+        ...(editForm.payment_type === 'Custom' ? { salary_amount: Number(editForm.custom_salary_amount), custom_payment_days: Number(editForm.custom_payment_days) } : { ...(editSalaryStructure ? { salary_structure: editSalaryStructure } : {}), custom_payment_days: null }),
         payment_type:        editForm.payment_type,
         shift_type:          editForm.shift_type,
         duty_hours:          editForm.duty_hours,
@@ -2395,9 +2431,9 @@ function JobsPage({ employer: _employer, company, onChanged, onCreate, initialEd
               <Td>{associateTypeLabel(job.guard_type)}</Td>
               <Td>{job.guards_required}</Td>
               <Td>
-                {job.salary_amount} GC
+                {job.salary_amount} 🪙
                 <div className="text-xs text-gray-400">Gross / {job.payment_type === 'Daily' ? 'Day' : job.payment_type === 'Weekly' ? 'Week' : job.payment_type}</div>
-                {job.salary_structure && <div className="text-xs text-gray-400">Net {job.salary_structure.net_monthly} GC / {job.payment_type === 'Daily' ? 'day' : job.payment_type === 'Weekly' ? 'week' : 'month'}{job.payment_type === 'Monthly' ? ` · CTC ${job.salary_structure.annual_ctc} GC/yr` : ''}</div>}
+                {job.salary_structure && <div className="text-xs text-gray-400">Net {job.salary_structure.net_monthly} 🪙 / {job.payment_type === 'Daily' ? 'day' : job.payment_type === 'Weekly' ? 'week' : 'month'}{job.payment_type === 'Monthly' ? ` · CTC ${job.salary_structure.annual_ctc} 🪙/yr` : ''}</div>}
               </Td>
               <Td>{job.shift_type}</Td>
               <Td>{statusBadge(job.status)}</Td>
@@ -2454,11 +2490,11 @@ function JobsPage({ employer: _employer, company, onChanged, onCreate, initialEd
                   [`Estimated Net ${viewingJob.payment_type}`, viewingJob.salary_structure.net_monthly],
                   [`${viewingJob.payment_type} Employer Cost`, viewingJob.salary_structure.employer_cost_monthly],
                   ...(viewingJob.payment_type === 'Monthly' ? [['Annual CTC', viewingJob.salary_structure.annual_ctc]] : []),
-                ].map(([label, value]) => <div key={label} className="rounded-xl bg-slate-900 p-3 text-white"><p className="text-xs text-slate-300">{label}</p><p className="mt-1 font-bold">{value} GC</p></div>)}
+                ].map(([label, value]) => <div key={label} className="rounded-xl bg-slate-900 p-3 text-white"><p className="text-xs text-slate-300">{label}</p><p className="mt-1 font-bold">{value} 🪙</p></div>)}
               </div>
-              <div className="mt-4 overflow-x-auto"><table className="min-w-full text-sm"><thead><tr className="border-b text-left text-gray-500"><th className="p-2">Component</th><th className="p-2">Category</th><th className="p-2">Calculation</th><th className="p-2 text-right">{viewingJob.payment_type}</th></tr></thead><tbody>{viewingJob.salary_structure.components.filter((row: any) => row.enabled).map((row: any) => <tr key={row.id ?? row.code} className="border-b"><td className="p-2 font-medium">{row.name}</td><td className="p-2 capitalize">{String(row.category).replace('_', ' ')}</td><td className="p-2">{row.calculation_type === 'percentage' ? `${row.percentage}% of ${String(row.percentage_basis).replaceAll('_', ' ')}` : 'Fixed'}</td><td className="p-2 text-right">{row.monthly_amount} GC</td></tr>)}</tbody></table></div>
-            </> : <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Historical salary record: gross {viewingJob.salary_amount} GC. No component breakdown is stored for this job.</div>}
-            {viewingJob.minimum_wage_snapshots?.[0] && <div className={`mt-5 rounded-xl border p-4 text-sm ${viewingJob.minimum_wage_snapshots[0].compliance_status === 'COMPLIANT' ? 'border-green-200 bg-green-50 text-green-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}><h4 className="font-bold">Minimum Wage</h4><p className="mt-1">{String(viewingJob.minimum_wage_snapshots[0].compliance_status).replaceAll('_',' ')} · {String(viewingJob.minimum_wage_snapshots[0].resolution_status).replaceAll('_',' ')}{viewingJob.minimum_wage_snapshots[0].applied_wage_floor ? ` · Required ${viewingJob.minimum_wage_snapshots[0].applied_wage_floor} GC` : ''}{viewingJob.minimum_wage_snapshots[0].shortfall && Number(viewingJob.minimum_wage_snapshots[0].shortfall) > 0 ? ` · Shortfall ${viewingJob.minimum_wage_snapshots[0].shortfall} GC` : ''}</p></div>}
+              <div className="mt-4 overflow-x-auto"><table className="min-w-full text-sm"><thead><tr className="border-b text-left text-gray-500"><th className="p-2">Component</th><th className="p-2">Category</th><th className="p-2">Calculation</th><th className="p-2 text-right">{viewingJob.payment_type}</th></tr></thead><tbody>{viewingJob.salary_structure.components.filter((row: any) => row.enabled).map((row: any) => <tr key={row.id ?? row.code} className="border-b"><td className="p-2 font-medium">{row.name}</td><td className="p-2 capitalize">{String(row.category).replace('_', ' ')}</td><td className="p-2">{row.calculation_type === 'percentage' ? `${row.percentage}% of ${String(row.percentage_basis).replaceAll('_', ' ')}` : 'Fixed'}</td><td className="p-2 text-right">{row.monthly_amount} 🪙</td></tr>)}</tbody></table></div>
+            </> : <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Historical salary record: gross {viewingJob.salary_amount} 🪙. No component breakdown is stored for this job.</div>}
+            {viewingJob.minimum_wage_snapshots?.[0] && <div className={`mt-5 rounded-xl border p-4 text-sm ${viewingJob.minimum_wage_snapshots[0].compliance_status === 'COMPLIANT' ? 'border-green-200 bg-green-50 text-green-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}><h4 className="font-bold">Minimum Wage</h4><p className="mt-1">{String(viewingJob.minimum_wage_snapshots[0].compliance_status).replaceAll('_',' ')} · {String(viewingJob.minimum_wage_snapshots[0].resolution_status).replaceAll('_',' ')}{viewingJob.minimum_wage_snapshots[0].applied_wage_floor ? ` · Required ${viewingJob.minimum_wage_snapshots[0].applied_wage_floor} 🪙` : ''}{viewingJob.minimum_wage_snapshots[0].shortfall && Number(viewingJob.minimum_wage_snapshots[0].shortfall) > 0 ? ` · Shortfall ${viewingJob.minimum_wage_snapshots[0].shortfall} 🪙` : ''}</p></div>}
             {viewingJob.description && <div className="mt-5"><h4 className="font-bold text-gray-900">Description</h4><p className="mt-1 whitespace-pre-wrap text-sm text-gray-600">{viewingJob.description}</p></div>}
           </div>
         </div>
@@ -2512,7 +2548,9 @@ function JobsPage({ employer: _employer, company, onChanged, onCreate, initialEd
                 <Sel   label="Site"            value={ef.site_id}             error={editErrors.site_id} options={sites.map(s => s.id)} labels={Object.fromEntries(sites.map(s => [s.id, s.site_name]))} onChange={set('site_id')} />
                 <Input label="Associates Required" value={ef.guards_required} error={editErrors.guards_required} onChange={v => set('guards_required')(v.replace(/\D/g, ''))} />
                 <Sel   label="Associate Type"  value={ef.guard_type}          error={editErrors.guard_type} options={associateTypes.map(type => type.code)} labels={Object.fromEntries(associateTypes.map(type => [type.code, type.name]))} onChange={set('guard_type')} />
-                <Sel   label="Payment Type"    value={ef.payment_type}        error={editErrors.payment_type} options={['Monthly','Weekly','Daily']} labels={{Monthly:'Monthly',Weekly:'Weekly',Daily:'Daily'}} onChange={set('payment_type')} />
+                <Sel   label="Payment Type"    value={ef.payment_type}        error={editErrors.payment_type} options={['Monthly','Weekly','Daily','Custom']} labels={{Monthly:'Monthly',Weekly:'Weekly',Daily:'Daily',Custom:'Custom duration'}} onChange={set('payment_type')} />
+                {ef.payment_type === 'Custom' && <Input label="Custom duration (days)" value={ef.custom_payment_days} error={editErrors.custom_payment_days} onChange={set('custom_payment_days')} />}
+                {ef.payment_type === 'Custom' && <Input label="Full Custom-period salary" value={ef.custom_salary_amount} error={editErrors.custom_salary_amount} onChange={set('custom_salary_amount')} />}
                 <Sel   label="Job Status"      value={ef.status}              error={editErrors.status} options={['draft','active']} labels={{draft:'Draft',active:'Active'}} onChange={set('status')} />
                 <Sel   label="Shift"           value={ef.shift_type}          options={['Day','Night','Rotating']} labels={{Day:'Day',Night:'Night',Rotating:'Rotating'}} onChange={set('shift_type')} />
                 <Input label="Duty Hours"      value={ef.duty_hours}          onChange={set('duty_hours')} />
@@ -2521,11 +2559,11 @@ function JobsPage({ employer: _employer, company, onChanged, onCreate, initialEd
                 <Input label="Experience"      value={ef.experience_required} onChange={set('experience_required')} />
                 <Input label="Skills (comma-separated)" value={ef.required_skills} onChange={set('required_skills')} />
               </div>
-              <div className="mt-5">
+              {ef.payment_type !== 'Custom' && <div className="mt-5">
                 <SalaryStructurePanel value={editSalaryStructure} legacySalary={editingJob.salary_amount} paymentFrequency={salaryPaymentFrequency(ef.payment_type)} onChange={value => { if (!editSalaryStructure && !['Monthly', 'Weekly', 'Daily'].includes(ef.payment_type)) setEditForm(current => ({ ...current, payment_type: 'Monthly' })); setEditSalaryStructure(value); }} policyContext={{ state: sites.find(site => site.id === ef.site_id)?.state, effective_date: ef.start_date || undefined, establishment_type: company.business_type || undefined, employee_category: ef.guard_type || undefined }} />
                 <MinimumWagePanel scope="employer" state={sites.find(site => site.id === ef.site_id)?.state ?? company.state} district={sites.find(site => site.id === ef.site_id)?.city ?? company.city} jobRole={ef.guard_type} employmentCategory={editingJob.category} effectiveDate={ef.start_date} paymentType={ef.payment_type} salaryStructure={editSalaryStructure} />
                 {editErrors.salary_structure && <p className="mt-2 text-sm text-red-600">{editErrors.salary_structure}</p>}
-              </div>
+              </div>}
               <div className="mt-3">
                 <label className="block text-xs font-semibold text-gray-500 mb-1">Description</label>
                 <textarea
@@ -2618,6 +2656,7 @@ function associateVerificationBadge(profile: any) {
 
 function ApplicantsPage({ employer: _employer, company, onChanged, onReinitiateJob }: { employer: EmployerInfo; company: any; onChanged: () => void; onReinitiateJob: (jobId: string) => void }) {
   const [jobs, setJobs] = useState<any[]>([]);
+  const [jobSearch, setJobSearch] = useState('');
   const [selectedJob, setSelectedJob] = useState<any | null>(null);
   const [apps, setApps] = useState<any[]>([]);
   const [appsLoading, setAppsLoading] = useState(false);
@@ -2640,9 +2679,25 @@ function ApplicantsPage({ employer: _employer, company, onChanged, onReinitiateJ
   };
   const [filter, setFilter] = useState<'all' | 'shortlisted' | 'scheduled' | 'selected'>('all');
   const [detailsApp, setDetailsApp] = useState<any | null>(null);
-  const [paidFeatureAlert, setPaidFeatureAlert] = useState(false);
+  const [revealedApplicantContact, setRevealedApplicantContact] = useState<DiscoveryContactResponse | null>(null);
+  const [contactLoading, setContactLoading] = useState(false);
+  const [contactError, setContactError] = useState('');
+  useEffect(() => { setRevealedApplicantContact(null); setContactError(''); }, [detailsApp?.id]);
+  const revealApplicantContact = async () => {
+    if (!detailsApp?.guard_user_id) return;
+    setContactLoading(true);
+    setContactError('');
+    try {
+      setRevealedApplicantContact(await getAssociateContact(detailsApp.guard_user_id, company.id));
+    } catch (cause) {
+      setContactError(getErrorMessage(cause, 'Unable to reveal Associate contact number.'));
+    } finally {
+      setContactLoading(false);
+    }
+  };
   const [interviewApp, setInterviewApp] = useState<any | null>(null);
   const [interviewRemarks, setInterviewRemarks] = useState('');
+  const [interviewScheduledAt, setInterviewScheduledAt] = useState('');
   const [savingInterview, setSavingInterview] = useState(false);
   const [decisionApp, setDecisionApp] = useState<{ app: any; action: 'leave_accept' | 'leave_reject' | 'release' } | null>(null);
   const [decisionReason, setDecisionReason] = useState('');
@@ -2721,9 +2776,10 @@ function ApplicantsPage({ employer: _employer, company, onChanged, onReinitiateJ
     if (!interviewApp || !interviewRemarks.trim()) return;
     setSavingInterview(true);
     try {
-      await scheduleApplicationInterview(interviewApp.id, interviewRemarks.trim());
+      await scheduleApplicationInterview(interviewApp.id, interviewRemarks.trim(), new Date(interviewScheduledAt).toISOString());
       setInterviewApp(null);
       setInterviewRemarks('');
+      setInterviewScheduledAt('');
       refresh();
       onChanged();
     } finally {
@@ -2770,14 +2826,22 @@ function ApplicantsPage({ employer: _employer, company, onChanged, onReinitiateJ
     : filter === 'selected'
       ? apps.filter((app: any) => ['selected', 'offer_sent', 'accepted', 'joined', 'hired', 'leave_requested'].includes(app.status))
       : apps;
-  if (!selectedJob) {
-    return <div className="p-6"><Card className="p-5"><div className="mb-4 flex items-start justify-between gap-3"><div><h2 className="text-xl font-bold text-gray-900">Hired / Current Associates</h2><p className="text-sm text-gray-500">Select a job to view hired, selected, offered, and leave-requested associate partners.</p></div>{refreshButton}</div>{appsError && <p role="alert" className="mb-3 text-sm text-red-700">{appsError}</p>}<div className="grid gap-3 md:grid-cols-2">{jobs.map(job => <button key={job.id} onClick={() => { setFilter('all'); setSelectedJob(job); }} className="rounded-2xl border border-gray-100 bg-white p-4 text-left shadow-sm hover:border-blue-200"><div className="flex items-start justify-between gap-3"><div><p className="font-bold text-gray-900">{job.title}</p><p className="mt-1 text-xs text-gray-500">{job.company_sites?.site_name ?? job.company_sites?.city ?? 'Location not set'}</p></div>{statusBadge(job.status)}</div><p className="mt-3 text-xs text-gray-400">{job.guards_required ?? 0} openings · View current associates</p></button>)}{jobs.length === 0 && <EmptyState text="No jobs posted yet" />}</div></Card></div>;
-  }
-
   return (
     <div className="p-6">
       {decisionFeedback && <div role="status" className="mb-3 rounded-xl bg-green-50 p-3 text-sm text-green-800">{decisionFeedback}</div>}
-      <Card className="p-5">
+      <Card className="mb-4 p-5">
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><h2 className="text-xl font-bold text-gray-900">Hired / Current Associates</h2><p className="text-sm text-gray-500">Associates are grouped by assigned role or job designation. Expand a group to use its existing management actions.</p></div><div className="flex items-center gap-2"><input value={jobSearch} onChange={event => setJobSearch(event.target.value)} className="form-input py-2" placeholder="Search role or site" aria-label="Search role or designation groups" />{refreshButton}</div></div>
+        {appsError && !selectedJob && <p role="alert" className="mb-3 text-sm text-red-700">{appsError}</p>}
+        <div className="space-y-2">
+          {jobs.filter(job => `${job.guard_type ?? ''} ${job.title ?? ''} ${job.company_sites?.site_name ?? ''}`.toLowerCase().includes(jobSearch.trim().toLowerCase())).map(job => {
+            const expanded = selectedJob?.id === job.id;
+            const count = Number(job._count?.applications ?? 0);
+            return <button key={job.id} type="button" aria-expanded={expanded} onClick={() => { setFilter('all'); setSelectedJob(expanded ? null : job); }} className={`w-full rounded-2xl border p-4 text-left transition ${expanded ? 'border-blue-300 bg-blue-50/60' : 'border-gray-100 bg-white hover:border-blue-200'}`}><div className="flex items-center justify-between gap-3"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="font-bold text-gray-900">{job.guard_type ?? job.title}</p><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">{count} associate{count === 1 ? '' : 's'}</span></div><p className="mt-1 text-xs text-gray-500">{job.title}{job.company_sites?.site_name ? ` · ${job.company_sites.site_name}` : ''}</p></div><span className="text-xl font-semibold text-slate-500" aria-hidden="true">{expanded ? '−' : '+'}</span></div></button>;
+          })}
+          {jobs.length === 0 && <EmptyState text="No jobs posted yet" />}
+        </div>
+      </Card>
+      {selectedJob && <Card className="p-5">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div><button onClick={() => setSelectedJob(null)} className="mb-2 flex items-center gap-1 text-xs font-semibold text-blue-700"><ArrowLeft size={13} /> All jobs</button><h2 className="text-xl font-bold text-gray-900">{selectedJob.title}</h2><p className="text-sm text-gray-500">Review current associates and application history for this job.</p></div>
           <div className="flex flex-wrap items-center gap-2">
@@ -2833,7 +2897,7 @@ function ApplicantsPage({ employer: _employer, company, onChanged, onReinitiateJ
                 {app.guard_profiles?.aadhaar_status !== 'verified' && (
                   <button onClick={() => markAadhaar(app, 'verified')} className="table-action tone-green" title="Manually declare Aadhaar verified">Aadhaar ✓</button>
                 )}
-                <button onClick={() => { setInterviewApp(app); setInterviewRemarks(interviewMessageSample(company)); }} className="table-action">Schedule interview</button>
+                <button onClick={() => { setInterviewApp(app); setInterviewRemarks(interviewMessageSample(company)); setInterviewScheduledAt(''); }} className="table-action">Schedule interview</button>
                 <button onClick={() => updateStatus(app.id, 'hired')} className="table-action tone-green">Send hiring proposal</button>
                 <button onClick={() => updateStatus(app.id, 'not_hired')} className="table-action tone-red">Not hired</button>
                 <button onClick={() => sendOffer(app)} className="table-action">Offer</button>
@@ -2845,11 +2909,10 @@ function ApplicantsPage({ employer: _employer, company, onChanged, onReinitiateJ
           })}
         </DataTable>}
         {!appsLoading && !appsError && visibleApps.length === 0 && <EmptyState text="No applicants in this view" />}
-      </Card>
+      </Card>}
       <AnimatePresence>
-        {detailsApp && <motion.div className="fixed inset-0 z-[80] grid place-items-center bg-black/40 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setDetailsApp(null)}><motion.div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} onClick={event => event.stopPropagation()}><div className="mb-4 flex items-start justify-between gap-3"><div><h3 className="text-lg font-bold text-gray-900">{detailsApp.guard_profiles?.full_name ?? 'Associate Partner'}</h3><p className="text-xs text-gray-500">{detailsApp.job_posts?.title ?? selectedJob.title} application details</p></div><button onClick={() => setDetailsApp(null)} className="grid h-9 w-9 place-items-center rounded-full bg-gray-100 text-gray-500"><X size={18} /></button></div><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"><ApplicantDetailItem label="Mobile" value={<button onClick={() => setPaidFeatureAlert(true)} className="text-sm font-bold text-blue-700 hover:underline">View</button>} /><ApplicantDetailItem label="City" value={profileValue(detailsApp.guard_profiles?.city)} /><ApplicantDetailItem label="State" value={profileValue(detailsApp.guard_profiles?.state)} /><ApplicantDetailItem label="Address" value={profileValue(detailsApp.guard_profiles?.address)} /><ApplicantDetailItem label="Pincode" value={profileValue(detailsApp.guard_profiles?.pincode)} /><ApplicantDetailItem label="Gender" value={profileValue(detailsApp.guard_profiles?.gender)} /><ApplicantDetailItem label="Date of birth" value={profileDate(detailsApp.guard_profiles?.dob)} /><ApplicantDetailItem label="Skills" value={profileList(detailsApp.guard_profiles?.skills)} /><ApplicantDetailItem label="Languages" value={profileList(detailsApp.guard_profiles?.languages)} /><ApplicantDetailItem label="Experience" value={profileValue(detailsApp.guard_profiles?.experience)} /><ApplicantDetailItem label="Qualification" value={profileValue(detailsApp.guard_profiles?.qualification)} /><ApplicantDetailItem label="Profile verification" value={statusBadge(detailsApp.guard_profiles?.verification_status ?? 'pending')} /><ApplicantDetailItem label="Aadhaar" value={statusBadge(detailsApp.guard_profiles?.aadhaar_status ?? 'pending')} /><ApplicantDetailItem label="Police verification" value={statusBadge(detailsApp.guard_profiles?.police_verification_status ?? 'pending')} /><ApplicantDetailItem label="Application status" value={statusBadge(detailsApp.status)} /><ApplicantDetailItem label="Applied on" value={profileDate(detailsApp.applied_at)} /><ApplicantDetailItem label="Notes" value={profileValue(detailsApp.notes)} /><ApplicantDetailItem label="Release documents" value={<ReleaseAttachments application={detailsApp} role="employer" />} /></div><div className="mt-5 flex justify-end"><button onClick={() => setDetailsApp(null)} className="rounded-xl bg-[#0f1e3c] px-4 py-2 text-sm font-semibold text-white">Close</button></div></motion.div></motion.div>}
-        {paidFeatureAlert && <motion.div className="fixed inset-0 z-[90] grid place-items-center bg-black/40 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setPaidFeatureAlert(false)}><motion.div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} onClick={event => event.stopPropagation()}><div className="flex items-start justify-between gap-3"><div><h3 className="font-bold text-gray-900">Paid feature</h3><p className="mt-2 text-sm text-gray-600">Wallet must have balance to view the mobile number.</p></div><button onClick={() => setPaidFeatureAlert(false)} className="grid h-8 w-8 place-items-center rounded-full bg-gray-100 text-gray-500"><X size={16} /></button></div><div className="mt-5 flex justify-end"><button onClick={() => setPaidFeatureAlert(false)} className="rounded-xl bg-[#0f1e3c] px-4 py-2 text-sm font-semibold text-white">OK</button></div></motion.div></motion.div>}
-        {interviewApp && <motion.div className="fixed inset-0 z-[80] grid place-items-center bg-black/40 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => !savingInterview && setInterviewApp(null)}><motion.div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} onClick={event => event.stopPropagation()}><div className="flex items-center justify-between"><div><h3 className="font-bold text-gray-900">Schedule interview</h3><p className="text-xs text-gray-500">{interviewApp.guard_profiles?.full_name ?? 'Associate Partner'}</p></div><button onClick={() => setInterviewApp(null)}><X size={18} className="text-gray-400" /></button></div><textarea value={interviewRemarks} onChange={event => setInterviewRemarks(event.target.value)} placeholder={interviewMessageSample(company)} rows={5} className="mt-4 w-full rounded-xl border border-gray-200 p-3 text-sm outline-none focus:border-blue-400" /><div className="mt-4 flex justify-end gap-2"><button onClick={() => setInterviewApp(null)} className="rounded-xl px-4 py-2 text-sm text-gray-600">Cancel</button><button onClick={() => void scheduleInterview()} disabled={savingInterview || !interviewRemarks.trim()} className="rounded-xl bg-[#0f1e3c] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{savingInterview ? 'Saving...' : 'Schedule interview'}</button></div></motion.div></motion.div>}
+        {detailsApp && <motion.div className="fixed inset-0 z-[80] grid place-items-center bg-black/40 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setDetailsApp(null)}><motion.div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} onClick={event => event.stopPropagation()}><div className="mb-4 flex items-start justify-between gap-3"><div><h3 className="text-lg font-bold text-gray-900">{detailsApp.guard_profiles?.full_name ?? 'Associate Partner'}</h3><p className="text-xs text-gray-500">{detailsApp.guard_profiles?.employee_id ? `${detailsApp.guard_profiles.employee_id} · ` : ''}{detailsApp.job_posts?.title ?? selectedJob.title} application details</p></div><button onClick={() => setDetailsApp(null)} className="grid h-9 w-9 place-items-center rounded-full bg-gray-100 text-gray-500"><X size={18} /></button></div><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"><ApplicantDetailItem label="Mobile" value={revealedApplicantContact ? <div className="flex flex-wrap items-center gap-2"><span className="font-mono font-bold text-slate-900">{revealedApplicantContact.mobile}</span><a href={revealedApplicantContact.tel_url} className="rounded-lg bg-green-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-800">Call</a></div> : <div><button type="button" disabled={contactLoading} onClick={() => void revealApplicantContact()} className="text-sm font-bold text-blue-700 hover:underline disabled:opacity-50">{contactLoading ? 'Revealing…' : 'Reveal Phone Number'}</button>{contactError && <p className="mt-1 text-xs text-red-600">{contactError}</p>}</div>} /><ApplicantDetailItem label="City" value={profileValue(detailsApp.guard_profiles?.city)} /><ApplicantDetailItem label="State" value={profileValue(detailsApp.guard_profiles?.state)} /><ApplicantDetailItem label="Address" value={profileValue(detailsApp.guard_profiles?.address)} /><ApplicantDetailItem label="Pincode" value={profileValue(detailsApp.guard_profiles?.pincode)} /><ApplicantDetailItem label="Gender" value={profileValue(detailsApp.guard_profiles?.gender)} /><ApplicantDetailItem label="Date of birth" value={profileDate(detailsApp.guard_profiles?.dob)} /><ApplicantDetailItem label="Skills" value={profileList(detailsApp.guard_profiles?.skills)} /><ApplicantDetailItem label="Languages" value={profileList(detailsApp.guard_profiles?.languages)} /><ApplicantDetailItem label="Experience" value={profileValue(detailsApp.guard_profiles?.experience)} /><ApplicantDetailItem label="Qualification" value={profileValue(detailsApp.guard_profiles?.qualification)} /><ApplicantDetailItem label="Profile verification" value={statusBadge(detailsApp.guard_profiles?.verification_status ?? 'pending')} /><ApplicantDetailItem label="Aadhaar" value={statusBadge(detailsApp.guard_profiles?.aadhaar_status ?? 'pending')} /><ApplicantDetailItem label="Police verification" value={statusBadge(detailsApp.guard_profiles?.police_verification_status ?? 'pending')} /><ApplicantDetailItem label="Application status" value={statusBadge(detailsApp.status)} /><ApplicantDetailItem label="Applied on" value={profileDate(detailsApp.applied_at)} /><ApplicantDetailItem label="Notes" value={profileValue(detailsApp.notes)} /><ApplicantDetailItem label="Release documents" value={<ReleaseAttachments application={detailsApp} role="employer" />} /></div><div className="mt-5 flex justify-end"><button onClick={() => setDetailsApp(null)} className="rounded-xl bg-[#0f1e3c] px-4 py-2 text-sm font-semibold text-white">Close</button></div></motion.div></motion.div>}
+        {interviewApp && <motion.div className="fixed inset-0 z-[80] grid place-items-center bg-black/40 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => !savingInterview && setInterviewApp(null)}><motion.div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} onClick={event => event.stopPropagation()}><div className="flex items-center justify-between"><div><h3 className="font-bold text-gray-900">Schedule interview</h3><p className="text-xs text-gray-500">{interviewApp.guard_profiles?.full_name ?? 'Associate Partner'}</p></div><button onClick={() => setInterviewApp(null)}><X size={18} className="text-gray-400" /></button></div><label className="mt-4 block"><span className="form-label">Date and time</span><input type="datetime-local" value={interviewScheduledAt} onChange={event => setInterviewScheduledAt(event.target.value)} className="form-input mt-1" /></label><textarea value={interviewRemarks} onChange={event => setInterviewRemarks(event.target.value)} placeholder={interviewMessageSample(company)} rows={5} className="mt-4 w-full rounded-xl border border-gray-200 p-3 text-sm outline-none focus:border-blue-400" /><div className="mt-4 flex justify-end gap-2"><button onClick={() => setInterviewApp(null)} className="rounded-xl px-4 py-2 text-sm text-gray-600">Cancel</button><button onClick={() => void scheduleInterview()} disabled={savingInterview || !interviewRemarks.trim() || !interviewScheduledAt} className="rounded-xl bg-[#0f1e3c] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{savingInterview ? 'Saving...' : 'Schedule interview'}</button></div></motion.div></motion.div>}
         {decisionApp && <motion.div className="fixed inset-0 z-[90] grid place-items-center bg-black/40 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => !savingDecision && setDecisionApp(null)}><motion.div className="max-h-[90dvh] overflow-y-auto w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} onClick={event => event.stopPropagation()}><div className="flex items-center justify-between"><div><h3 className="font-bold text-gray-900">{decisionApp.action === 'release' ? 'Release / terminate associate' : decisionApp.action === 'leave_accept' ? 'Accept leave request' : 'Reject leave request'}</h3><p className="text-xs text-gray-500">{decisionApp.app.guard_profiles?.full_name ?? 'Associate Partner'} · {decisionApp.app.job_posts?.title ?? selectedJob.title}</p></div><button disabled={savingDecision} onClick={() => setDecisionApp(null)}><X size={18} className="text-gray-400" /></button></div><textarea disabled={savingDecision} value={decisionReason} onChange={event => setDecisionReason(event.target.value)} placeholder="Enter reason" rows={5} className="mt-4 w-full rounded-xl border border-gray-200 p-3 text-sm outline-none focus:border-blue-400" />{decisionApp.action === 'release' && <div className="mt-3"><label className="block text-sm font-semibold text-gray-700">Supporting documents (optional)<input type="file" multiple accept="application/pdf,image/*" disabled={savingDecision} className="mt-2 block w-full text-sm" onChange={event => { const files = Array.from(event.target.files ?? []); if (files.length > 5 || files.some(file => file.size > 10 * 1024 * 1024)) { alert('Select up to 5 files, maximum 10 MB each.'); event.target.value = ''; setDecisionFiles([]); return; } setDecisionFiles(files); }} /></label><p className="mt-1 text-xs text-gray-500">PDF or image files · Up to 5 files · 10 MB each. Shared with the Associate.</p>{decisionFiles.map((file, index) => <div key={index} className="mt-1 flex items-center justify-between gap-2 text-xs"><span className="truncate">{file.name}</span><button type="button" disabled={savingDecision} onClick={() => setDecisionFiles(files => files.filter((_, i) => i !== index))} className="text-red-600">Remove</button></div>)}</div>}<div className="mt-4 flex justify-end gap-2"><button disabled={savingDecision} onClick={() => setDecisionApp(null)} className="rounded-xl px-4 py-2 text-sm text-gray-600">Cancel</button><button onClick={() => void submitDecision()} disabled={savingDecision || !decisionReason.trim()} className="rounded-xl bg-[#0f1e3c] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{savingDecision ? 'Submitting...' : 'Submit'}</button></div></motion.div></motion.div>}
       </AnimatePresence>
     </div>
@@ -2859,41 +2922,201 @@ function ApplicantsPage({ employer: _employer, company, onChanged, onReinitiateJ
 // ── Interviews ────────────────────────────────────────────────────────────────
 
 function InterviewsPage({ employer: _employer, company, onChanged }: { employer: EmployerInfo; company: any; onChanged: () => void }) {
-  const [requests, setRequests] = useState<any[]>([]);
+  const [requests, setRequests] = useState<InterviewRequestRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [actingRequest, setActingRequest] = useState<{ request: InterviewRequestRecord; mode: 'schedule' | 'complete' } | null>(null);
+  const [scheduledAtInput, setScheduledAtInput] = useState('');
+  const [feedbackInput, setFeedbackInput] = useState('');
+  const [outcomeInput, setOutcomeInput] = useState<'selected' | 'not_selected' | 'on_hold' | 'completed'>('completed');
+  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    listInterviewRequests(company.id).then(setRequests).catch(console.error);
-  }, [company.id]);
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      setRequests(await listInterviewRequests(company.id));
+    } catch (cause) {
+      setError(getErrorMessage(cause, 'Unable to load interview requests.'));
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  const update = async (id: string, status: string) => {
-    await updateInterviewRequest(id, { status });
-    listInterviewRequests(company.id).then(setRequests).catch(console.error);
-    onChanged();
+  useEffect(() => { void load(); }, [company.id]);
+
+  const cancel = async (request: InterviewRequestRecord) => {
+    if (!window.confirm(`Cancel this interview request for ${request.guard_profile?.full_name ?? 'Associate'}?`)) return;
+    setError('');
+    try {
+      await updateInterviewRequest(request.id, { status: 'cancelled' });
+      await load();
+      onChanged();
+    } catch (cause) {
+      setError(getErrorMessage(cause, 'Unable to cancel interview request.'));
+    }
+  };
+
+  const submitAction = async () => {
+    if (!actingRequest) return;
+    setSaving(true);
+    setError('');
+    try {
+      if (actingRequest.mode === 'schedule') {
+        if (!scheduledAtInput) return;
+        await updateInterviewRequest(actingRequest.request.id, {
+          status: 'scheduled',
+          scheduled_at: new Date(scheduledAtInput).toISOString(),
+        });
+      } else {
+        await updateInterviewRequest(actingRequest.request.id, {
+          status: 'completed',
+          feedback: feedbackInput.trim() || null,
+          outcome: outcomeInput,
+        });
+      }
+      setActingRequest(null);
+      await load();
+      onChanged();
+    } catch (cause) {
+      setError(getErrorMessage(cause, 'Unable to update interview request.'));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <div className="p-6">
+    <div className="p-6 space-y-4">
       <Card className="p-5">
-        <h2 className="font-bold text-gray-900 mb-4">Call / Interview Requests</h2>
-        <DataTable headers={['Associate', 'Job', 'Type', 'Preferred', 'Message', 'Status', 'Actions']}>
-          {requests.map((r: any) => (
-            <tr key={r.id} className="border-b border-gray-50">
-              <Td>{r.guard_profiles?.full_name ?? 'Associate'}<div className="text-xs text-gray-400">{r.guard_profiles?.mobile}</div></Td>
-              <Td>{r.job_posts?.title}</Td>
-              <Td>{r.request_type}</Td>
-              <Td>{r.preferred_date} {r.preferred_time}</Td>
-              <Td>{r.message}</Td>
-              <Td>{statusBadge(r.status)}</Td>
-              <Td>
-                {['accepted', 'completed', 'missed', 'cancelled'].map(s => (
-                  <button key={s} onClick={() => update(r.id, s)} className="table-action capitalize">{s}</button>
-                ))}
-              </Td>
-            </tr>
-          ))}
-        </DataTable>
-        {requests.length === 0 && <EmptyState text="No interview requests" />}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-bold text-gray-900">Call / Interview Requests</h2>
+            <p className="text-xs text-gray-500">Manage scheduled interviews, outcomes, audit history, and authorized Associate contact.</p>
+          </div>
+          <button type="button" onClick={() => void load()} className="rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200">Refresh</button>
+        </div>
+        {error && <p role="alert" className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        {loading ? (
+          <p className="py-8 text-center text-sm text-gray-400">Loading interview requests…</p>
+        ) : (
+          <DataTable headers={['Associate', 'Job & Designation', 'Type & Schedule', 'Details & Audit', 'Status', 'Actions']}>
+            {requests.map((r) => {
+              const profile = r.guard_profile ?? r.guard_profiles;
+              const job = r.job ?? r.job_posts;
+              const status = String(r.status === 'requested' ? 'pending' : r.status).toLowerCase();
+              const isActive = ['pending', 'accepted', 'scheduled'].includes(status);
+              return (
+                <tr key={r.id} className="border-b border-gray-50 align-top">
+                  <Td>
+                    <div className="flex items-start gap-2.5">
+                      <div className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-xl bg-slate-900 text-xs font-bold text-white">
+                        {profile?.avatar_url ? <img src={profile.avatar_url} alt={profile.full_name ?? 'Associate'} className="h-full w-full object-cover" /> : (profile?.full_name?.[0] ?? 'A')}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-gray-900">{profile?.full_name ?? 'Associate'}</p>
+                        {profile?.employee_id && <p className="font-mono text-[11px] font-semibold text-blue-700">{profile.employee_id}</p>}
+                        {profile?.mobile && isActive && (
+                          <a href={`tel:${profile.mobile.replace(/[^+\d]/g, '')}`} className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-green-700 hover:underline">
+                            {profile.mobile}
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </Td>
+                  <Td>
+                    <p className="font-medium text-gray-900">{job?.title ?? 'General interview'}</p>
+                    <p className="text-xs text-gray-500">{job?.guard_type ?? profile?.designation ?? 'Associate'}</p>
+                  </Td>
+                  <Td>
+                    <p className="font-medium text-gray-800">{r.request_type}</p>
+                    <p className="text-[11px] text-gray-400">Requested: {new Date(r.created_at).toLocaleDateString('en-IN')}</p>
+                    {r.scheduled_at && <p className="mt-0.5 text-xs font-semibold text-blue-700">Scheduled: {new Date(r.scheduled_at).toLocaleString('en-IN')}</p>}
+                    {!r.scheduled_at && (r.preferred_date || r.preferred_time) && (
+                      <p className="mt-0.5 text-xs text-gray-500">Preferred: {r.preferred_date ? new Date(r.preferred_date).toLocaleDateString('en-IN') : ''} {r.preferred_time ?? ''}</p>
+                    )}
+                  </Td>
+                  <Td>
+                    {r.message && <p className="max-w-xs text-xs text-gray-600">{r.message}</p>}
+                    {r.outcome && <p className="mt-1 text-xs font-semibold text-slate-800">Outcome: {String(r.outcome).split('_').join(' ')}{r.feedback ? ` — ${r.feedback}` : ''}</p>}
+                    {!!r.audit_events?.length && (
+                      <details className="mt-1.5">
+                        <summary className="cursor-pointer text-[11px] font-semibold text-blue-700">Audit ({r.audit_events.length})</summary>
+                        <div className="mt-1 space-y-1 text-[11px] text-gray-500">
+                          {r.audit_events.map(audit => (
+                            <div key={audit.id} className="capitalize">
+                              {String(audit.action).split('_').join(' ')} · {new Date(audit.created_at).toLocaleString('en-IN')}
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+                  </Td>
+                  <Td>{statusBadge(status)}</Td>
+                  <Td>
+                    <div className="flex flex-wrap gap-1.5">
+                      {isActive && (
+                        <button onClick={() => { setActingRequest({ request: r, mode: 'schedule' }); setScheduledAtInput(r.scheduled_at ? new Date(r.scheduled_at).toISOString().slice(0, 16) : ''); }} className="table-action">
+                          {status === 'scheduled' ? 'Reschedule' : 'Schedule'}
+                        </button>
+                      )}
+                      {status === 'scheduled' && (
+                        <button onClick={() => { setActingRequest({ request: r, mode: 'complete' }); setFeedbackInput(r.feedback ?? ''); setOutcomeInput('completed'); }} className="table-action tone-green">
+                          Complete
+                        </button>
+                      )}
+                      {isActive && (
+                        <button onClick={() => void cancel(r)} className="table-action tone-red">Cancel</button>
+                      )}
+                    </div>
+                  </Td>
+                </tr>
+              );
+            })}
+          </DataTable>
+        )}
+        {!loading && requests.length === 0 && <EmptyState text="No interview requests" />}
       </Card>
+
+      <AnimatePresence>
+        {actingRequest && (
+          <motion.div className="fixed inset-0 z-[90] grid place-items-center bg-black/45 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => !saving && setActingRequest(null)}>
+            <motion.div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl" initial={{ scale: 0.96 }} animate={{ scale: 1 }} onClick={event => event.stopPropagation()}>
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="font-bold text-gray-900">{actingRequest.mode === 'schedule' ? 'Schedule / Reschedule Interview' : 'Complete Interview'}</h3>
+                <button type="button" disabled={saving} onClick={() => setActingRequest(null)}><X size={18} className="text-gray-400" /></button>
+              </div>
+              {actingRequest.mode === 'schedule' ? (
+                <label className="block">
+                  <span className="form-label">Interview Date & Time</span>
+                  <input type="datetime-local" className="form-input mt-1" value={scheduledAtInput} onChange={event => setScheduledAtInput(event.target.value)} />
+                </label>
+              ) : (
+                <div className="space-y-3">
+                  <label className="block">
+                    <span className="form-label">Outcome</span>
+                    <select className="form-input mt-1" value={outcomeInput} onChange={event => setOutcomeInput(event.target.value as typeof outcomeInput)}>
+                      <option value="selected">Selected</option>
+                      <option value="on_hold">On Hold</option>
+                      <option value="not_selected">Not Selected</option>
+                      <option value="completed">Completed</option>
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="form-label">Feedback</span>
+                    <textarea rows={4} className="form-input mt-1" value={feedbackInput} onChange={event => setFeedbackInput(event.target.value)} placeholder="Interview notes and feedback" />
+                  </label>
+                </div>
+              )}
+              <div className="mt-5 flex justify-end gap-2">
+                <button type="button" disabled={saving} onClick={() => setActingRequest(null)} className="rounded-xl px-4 py-2 text-sm text-gray-600">Close</button>
+                <button type="button" disabled={saving || (actingRequest.mode === 'schedule' && !scheduledAtInput)} onClick={() => void submitAction()} className="rounded-xl bg-[#0f1e3c] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                  {saving ? 'Saving…' : actingRequest.mode === 'schedule' ? 'Save Schedule' : 'Complete Interview'}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -2946,7 +3169,7 @@ function AgreementsPage({ employer: _employer, company, onChanged }: { employer:
             <tr key={offer.id} className="border-b border-gray-50">
               <Td>{offer.guard_profiles?.full_name ?? 'Associate'}</Td>
               <Td>{offer.job_posts?.title}</Td>
-              <Td>{offer.offered_salary} GC</Td>
+              <Td>{offer.offered_salary} 🪙</Td>
               <Td>{offer.shift_type}</Td>
               <Td>{statusBadge(offer.status)}</Td>
               <Td>
@@ -3031,6 +3254,12 @@ function AttendancePage({ company, onChanged }: { company: any; onChanged: () =>
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [flashError, setFlashError] = useState<{ message: string } | null>(null);
+  const emptyFilters = { site_id: '', guard_id: '', date_from: '', date_to: '' };
+  const [filters, setFilters] = useState(emptyFilters);
+  const [appliedFilters, setAppliedFilters] = useState(emptyFilters);
+  const [filterOptions, setFilterOptions] = useState<{ sites: any[]; associates: any[] }>({ sites: [], associates: [] });
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, page_size: 25, total: 0, total_pages: 1 });
 
   const showAttendanceError = (cause: unknown, fallback: string) => {
     const message = getErrorMessage(cause, fallback);
@@ -3045,12 +3274,17 @@ function AttendancePage({ company, onChanged }: { company: any; onChanged: () =>
   }, [flashError]);
 
   const loadAttendanceReview = () => Promise.all([
-    listEmployerAttendance(company.id),
+    getEmployerAttendancePage(company.id, { ...appliedFilters, page, page_size: 25 }),
     listEmployerAttendanceRequests(company.id),
-  ]).then(([attendanceRows, requestRows]) => {
-    setRecords(attendanceRows);
+  ]).then(([attendancePage, requestRows]) => {
+    setRecords(attendancePage.items);
+    setPagination(attendancePage.pagination);
     setRequests(requestRows);
   });
+
+  useEffect(() => {
+    getEmployerAttendanceOptions(company.id).then(setFilterOptions).catch(() => setFilterOptions({ sites: [], associates: [] }));
+  }, [company.id]);
 
   useEffect(() => {
     const load = () => loadAttendanceReview().catch(err => {
@@ -3066,7 +3300,7 @@ function AttendancePage({ company, onChanged }: { company: any; onChanged: () =>
       window.removeEventListener('focus', load);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
-  }, [company.id]);
+  }, [company.id, page, appliedFilters.site_id, appliedFilters.guard_id, appliedFilters.date_from, appliedFilters.date_to]);
 
   const update = async (record: any, status: 'approved' | 'rejected') => {
     const remarks = status === 'rejected'
@@ -3144,6 +3378,15 @@ function AttendancePage({ company, onChanged }: { company: any; onChanged: () =>
           {error && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{error}</p>}
           {notice && <div className="mt-2"><SuccessBanner message={notice} onClose={() => setNotice('')} /></div>}
         </div>
+        <div className="mb-5 rounded-2xl border border-slate-100 bg-slate-50 p-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <label className="text-xs font-semibold text-slate-600">Site<select className="form-input mt-1" value={filters.site_id} onChange={event => setFilters(current => ({ ...current, site_id: event.target.value }))}><option value="">All sites</option>{filterOptions.sites.map(site => <option key={site.id} value={site.id}>{site.label}</option>)}</select></label>
+            <label className="text-xs font-semibold text-slate-600">Associate / person<select className="form-input mt-1" value={filters.guard_id} onChange={event => setFilters(current => ({ ...current, guard_id: event.target.value }))}><option value="">All associates</option>{filterOptions.associates.map(associate => <option key={associate.id} value={associate.id}>{associate.label} · {associate.employee_id}</option>)}</select></label>
+            <label className="text-xs font-semibold text-slate-600">From date<input type="date" className="form-input mt-1" value={filters.date_from} max={filters.date_to || undefined} onChange={event => setFilters(current => ({ ...current, date_from: event.target.value }))} /></label>
+            <label className="text-xs font-semibold text-slate-600">To date<input type="date" className="form-input mt-1" value={filters.date_to} min={filters.date_from || undefined} onChange={event => setFilters(current => ({ ...current, date_to: event.target.value }))} /></label>
+          </div>
+          <div className="mt-3 flex flex-wrap justify-end gap-2"><button type="button" className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-slate-600 shadow-sm" onClick={() => { setFilters(emptyFilters); setAppliedFilters(emptyFilters); setPage(1); }}>Clear filters</button><button type="button" className="rounded-xl bg-[#0f1e3c] px-4 py-2 text-sm font-semibold text-white" onClick={() => { setAppliedFilters(filters); setPage(1); }}>Apply filters</button></div>
+        </div>
         <div className="mb-5 rounded-2xl border border-amber-100 bg-amber-50/60 p-4">
           <div className="mb-3 flex items-center justify-between gap-3">
             <div>
@@ -3188,14 +3431,14 @@ function AttendancePage({ company, onChanged }: { company: any; onChanged: () =>
             </div>
           )}
         </div>
-        <DataTable headers={['Associate', 'Job', 'Date', 'In / Out', 'Check-in Location', 'Check-out Location', 'Hours', 'Associate submission reason', 'Status', 'Actions']}>
+        <DataTable headers={['Associate / allocation', 'Job', 'Date', 'In / Out', 'Check-in Location', 'Check-out Location', 'Hours', 'Associate submission reason', 'Status', 'Actions']}>
           {records.map((r: any) => {
             const hasValidHours = r.in_time && r.out_time && Number(r.total_hours ?? 0) > 0;
             const decided = ['approved', 'verified', 'rejected'].includes(String(r.status ?? '').toLowerCase());
             const actionable = hasValidHours && !decided;
             return (
             <tr key={r.id} className="border-b border-gray-50">
-              <Td>{r.guard_profiles?.full_name ?? 'Associate'}</Td>
+              <Td><AttendanceAssociateCell record={r} /></Td>
               <Td>{r.job_posts?.title}</Td>
               <Td>{attendanceDateLabel(r.attendance_date)}</Td>
               <Td>{r.in_time ? new Date(r.in_time).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '--'} / {r.out_time ? new Date(r.out_time).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '--'}</Td>
@@ -3228,6 +3471,7 @@ function AttendancePage({ company, onChanged }: { company: any; onChanged: () =>
             );
           })}
         </DataTable>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500"><span>{pagination.total.toLocaleString('en-IN')} record{pagination.total === 1 ? '' : 's'} · Page {pagination.page} of {pagination.total_pages}</span><div className="flex gap-2"><button type="button" disabled={page <= 1} onClick={() => setPage(value => Math.max(1, value - 1))} className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold disabled:opacity-40">Previous</button><button type="button" disabled={page >= pagination.total_pages} onClick={() => setPage(value => Math.min(pagination.total_pages, value + 1))} className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold disabled:opacity-40">Next</button></div></div>
         {records.length === 0 && <EmptyState text="No attendance to verify" />}
       </Card>
     </div>
@@ -3304,7 +3548,7 @@ function PaymentsPage({ employer: _employer, company }: { employer: EmployerInfo
               <tr key={app.id} className="border-b border-gray-50">
                 <Td>{app.guard_profiles?.full_name ?? 'Associate'}</Td>
                 <Td>{app.job_posts?.title}</Td>
-                <Td>{app.job_posts?.salary_amount == null ? '--' : `${app.job_posts.salary_amount} GC`}</Td>
+                <Td>{app.job_posts?.salary_amount == null ? '--' : `${app.job_posts.salary_amount} 🪙`}</Td>
                 <Td>
                   {frequencyManaged
                     ? <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-3 py-1 rounded-full">{configuredFrequency === 'daily' ? 'Settled from approved attendance' : `Use ${app.job_posts?.payment_type} Payroll & LWF`}</span>
@@ -3326,7 +3570,7 @@ function PaymentsPage({ employer: _employer, company }: { employer: EmployerInfo
             <tr key={p.id} className="border-b border-gray-50">
               <Td>{p.guard_profiles?.full_name ?? '--'}</Td>
               <Td>{p.job_posts?.title ?? '--'}</Td>
-              <Td>{p.amount} GC</Td>
+              <Td>{p.amount} 🪙</Td>
               <Td>{p.payment_method ?? '--'}</Td>
               <Td>{statusBadge(p.payment_status)}</Td>
             </tr>
@@ -3399,7 +3643,7 @@ function WalletPage() {
     try {
       await createEmployerWalletRechargeRequest(value, remarks.trim() || undefined);
       await listEmployerWalletRechargeRequests().then(setRechargeRequests);
-      setSuccessMsg(`Recharge request for ${value.toLocaleString('en-IN')} GC submitted to Super Admin.`);
+      setSuccessMsg(`Recharge request for ${value.toLocaleString('en-IN')} 🪙 submitted to Super Admin.`);
       setAmount('');
       setRemarks('');
     } catch (err) {
@@ -3434,7 +3678,7 @@ function WalletPage() {
         <DataTable headers={['Amount', 'Note', 'Requested', 'Completed', 'Status']}>
           {rechargeRequests.map(request => (
             <tr key={request.id} className="border-b border-gray-50">
-              <Td>{Number(request.amount).toLocaleString('en-IN')} GC</Td>
+              <Td>{Number(request.amount).toLocaleString('en-IN')} 🪙</Td>
               <Td>{request.remarks || '--'}</Td>
               <Td>{new Date(request.created_at).toLocaleString('en-IN')}</Td>
               <Td>{request.completed_at ? new Date(request.completed_at).toLocaleString('en-IN') : '--'}</Td>
@@ -3450,10 +3694,10 @@ function WalletPage() {
           {transactions.map((tx: any) => (
             <tr key={tx.id} className="border-b border-gray-50">
               <Td>{tx.transaction_type}</Td>
-              <Td>{tx.transaction_type === 'debit' ? '-' : '+'}{tx.amount} GC</Td>
+              <Td>{tx.transaction_type === 'debit' ? '-' : '+'}{tx.amount} 🪙</Td>
               <Td>{tx.purpose}</Td>
               <Td>{walletSourceLabel(tx.source)}</Td>
-              <Td>{tx.balance_after == null ? '--' : `${tx.balance_after} GC`}</Td>
+              <Td>{tx.balance_after == null ? '--' : `${tx.balance_after} 🪙`}</Td>
               <Td>{new Date(tx.posted_at || tx.created_at).toLocaleString('en-IN')}</Td>
             </tr>
           ))}
@@ -3468,7 +3712,7 @@ function WalletStat({ label, value, color }: { label: string; value: number; col
   return (
     <div className="rounded-xl border border-gray-100 bg-gray-50 p-4">
       <p className="text-xs font-semibold uppercase text-gray-400">{label}</p>
-      <div className="mt-2 text-2xl font-bold" style={{ color }}>{Number(value || 0).toLocaleString('en-IN')} GC</div>
+      <div className="mt-2 text-2xl font-bold" style={{ color }}>{Number(value || 0).toLocaleString('en-IN')} 🪙</div>
     </div>
   );
 }
@@ -3498,9 +3742,9 @@ function InvoicesPage({ company }: { company: any }) {
           {invoices.map((inv: any) => (
             <tr key={inv.id} className="border-b border-gray-50">
               <Td>{inv.invoice_number ?? inv.id.slice(0, 8)}</Td>
-              <Td>{inv.amount} GC</Td>
-              <Td>{inv.tax_amount} GC</Td>
-              <Td>{inv.total_amount} GC</Td>
+              <Td>{inv.amount} 🪙</Td>
+              <Td>{inv.tax_amount} 🪙</Td>
+              <Td>{inv.total_amount} 🪙</Td>
               <Td>{statusBadge(inv.payment_status)}</Td>
               <Td>{new Date(inv.invoice_date).toLocaleDateString('en-IN')}</Td>
             </tr>

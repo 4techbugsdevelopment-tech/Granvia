@@ -54,7 +54,7 @@ const EMPTY_JOB_FORM = {
   company_id: '', site_id: '', title: '', guards_required: '1',
   guard_type: '', category: '',
   payment_type: 'Monthly', shift_type: 'Day', duty_hours: '8 hours', start_date: '',
-  end_date: '', description: '', status: 'pending_approval',
+  end_date: '', description: '', status: 'pending_approval', custom_payment_days: '', custom_salary_amount: '',
 };
 
 export default function JobApprovals() {
@@ -77,6 +77,7 @@ export default function JobApprovals() {
   const [applicants, setApplicants] = useState<any[]>([]);
   const [interviewApp, setInterviewApp] = useState<any | null>(null);
   const [interviewRemarks, setInterviewRemarks] = useState('');
+  const [interviewScheduledAt, setInterviewScheduledAt] = useState('');
   const [savingInterview, setSavingInterview] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -117,6 +118,7 @@ export default function JobApprovals() {
       guard_type: job.guard_type ?? associateTypes[0]?.code ?? '',
       category: job.category ?? '',
       payment_type: job.payment_type ?? 'Monthly', shift_type: job.shift_type ?? 'Day', duty_hours: job.duty_hours ?? '8 hours',
+      custom_payment_days: job.custom_payment_days != null ? String(job.custom_payment_days) : '', custom_salary_amount: job.payment_type === 'Custom' ? String(job.salary_amount ?? '') : '',
       start_date: job.start_date ? String(job.start_date).slice(0, 10) : '', end_date: job.end_date ? String(job.end_date).slice(0, 10) : '',
       description: job.description ?? '', status: job.status ?? 'pending_approval',
     });
@@ -129,17 +131,19 @@ export default function JobApprovals() {
       setFormError('Company, job title, associate type and start date are required.');
       return;
     }
-    const salaryError = validateSalaryDraft(salaryStructure, salaryPaymentFrequency(jobForm.payment_type));
-    if (!editingJob || salaryStructure) {
-      if (salaryError) { setFormError(salaryError); return; }
+    if (jobForm.payment_type === 'Custom') {
+      if (!(Number(jobForm.custom_payment_days) >= 1 && Number(jobForm.custom_payment_days) <= 366) || !(Number(jobForm.custom_salary_amount) > 0)) { setFormError('Custom jobs require 1 to 366 payment days and a positive full-period salary.'); return; }
+    } else {
+      const salaryError = validateSalaryDraft(salaryStructure, salaryPaymentFrequency(jobForm.payment_type));
+      if ((!editingJob || salaryStructure) && salaryError) { setFormError(salaryError); return; }
+      if (salaryStructure && !['Monthly', 'Weekly', 'Daily'].includes(jobForm.payment_type)) { setFormError('Salary structures require Monthly, Weekly or Daily payment type.'); return; }
     }
-    if (salaryStructure && !['Monthly', 'Weekly', 'Daily'].includes(jobForm.payment_type)) { setFormError('Salary structures require Monthly, Weekly or Daily payment type.'); return; }
     setActing(editingJob?.id ?? 'create');
     setFormError('');
     setNotice('');
     try {
       const wasEditing = Boolean(editingJob);
-      const payload = { ...jobForm, site_id: jobForm.site_id || null, guards_required: Number(jobForm.guards_required) || 1, ...(salaryStructure ? { salary_structure: salaryStructure } : {}), end_date: jobForm.end_date || null };
+      const payload = { ...jobForm, site_id: jobForm.site_id || null, guards_required: Number(jobForm.guards_required) || 1, ...(jobForm.payment_type === 'Custom' ? { salary_amount: Number(jobForm.custom_salary_amount), custom_payment_days: Number(jobForm.custom_payment_days), salary_structure: undefined } : { ...(salaryStructure ? { salary_structure: salaryStructure } : {}), custom_payment_days: null }), end_date: jobForm.end_date || null };
       if (editingJob) await updateAdminJob(editingJob.id, payload);
       else await createAdminJob(payload);
       setFormOpen(false);
@@ -211,14 +215,15 @@ export default function JobApprovals() {
   };
 
   const scheduleInterview = async () => {
-    if (!interviewApp || !interviewRemarks.trim()) return;
+    if (!interviewApp || !interviewRemarks.trim() || !interviewScheduledAt) return;
     setSavingInterview(true);
     setError(null);
     setNotice('');
     try {
-      await scheduleAdminApplicationInterview(interviewApp.id, interviewRemarks.trim());
+      await scheduleAdminApplicationInterview(interviewApp.id, interviewRemarks.trim(), new Date(interviewScheduledAt).toISOString());
       setInterviewApp(null);
       setInterviewRemarks('');
+      setInterviewScheduledAt('');
       if (applicantsJob) setApplicants(await listAdminJobApplications(applicantsJob.id));
       setNotice('Interview scheduled successfully.');
     } catch (e) {
@@ -241,7 +246,7 @@ export default function JobApprovals() {
       <button onClick={() => setApplicantsJob(null)} className="mb-3 flex items-center gap-1 text-xs font-semibold text-blue-700"><ArrowLeft size={13} /> All jobs</button>
       <div className="mb-5 flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold text-gray-900">{applicantsJob.title}</h2><p className="text-sm text-gray-500">All associate partners who applied for this job</p></div><button onClick={() => void openApplicants(applicantsJob)} className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-gray-600 shadow-sm"><RefreshCw size={14} /> Refresh</button></div>
       <div className="rounded-2xl bg-white p-4 shadow-sm"><div className="space-y-3">{applicants.map(app => <div key={app.id} className="rounded-xl border border-gray-100 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-bold text-gray-900">{app.guard_profiles?.full_name ?? 'Associate Partner'}</p><p className="text-xs text-gray-500">{app.guard_profiles?.mobile ?? ''} · Profile {app.guard_profiles?.verification_status ?? 'pending'}</p></div>{statusBadge(app.status)}</div><p className="mt-2 text-xs text-gray-500">Applied {app.applied_at ? new Date(app.applied_at).toLocaleString('en-IN') : ''}{app.notes ? ` · ${app.notes}` : ''}</p><div className="mt-3 flex flex-wrap gap-2"><button onClick={() => void changeApplicantStatus(app.id, 'selected')} className="rounded-lg bg-green-50 px-3 py-2 text-xs font-semibold text-green-700">Select</button><button onClick={() => { setInterviewApp(app); setInterviewRemarks(''); }} className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700">Schedule interview</button><button onClick={() => void changeApplicantStatus(app.id, 'hired')} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white">Hired</button><button onClick={() => void changeApplicantStatus(app.id, 'not_hired')} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">Not hired</button></div></div>)}{applicants.length === 0 && <p className="py-10 text-center text-sm text-gray-400">No applicants for this job.</p>}</div></div>
-      <AnimatePresence>{interviewApp && <motion.div className="fixed inset-0 z-[80] overflow-y-auto bg-black/40 p-3 sm:p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => !savingInterview && setInterviewApp(null)}><motion.div className="mx-auto my-3 max-h-[calc(100vh-1.5rem)] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:my-4 sm:max-h-[calc(100vh-2rem)]" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} onClick={event => event.stopPropagation()}><div className="flex items-center justify-between"><div><h3 className="font-bold text-gray-900">Schedule interview</h3><p className="text-xs text-gray-500">{interviewApp.guard_profiles?.full_name ?? 'Associate Partner'}</p></div><button onClick={() => setInterviewApp(null)}><X size={18} className="text-gray-400" /></button></div><textarea value={interviewRemarks} onChange={event => setInterviewRemarks(event.target.value)} placeholder="Enter interview date, time, location, or other remarks" rows={5} className="mt-4 w-full rounded-xl border border-gray-200 p-3 text-sm outline-none focus:border-blue-400" /><div className="mt-4 flex justify-end gap-2"><button onClick={() => setInterviewApp(null)} className="rounded-xl px-4 py-2 text-sm text-gray-600">Cancel</button><button onClick={() => void scheduleInterview()} disabled={savingInterview || !interviewRemarks.trim()} className="rounded-xl bg-[#0f1e3c] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{savingInterview ? 'Saving...' : 'Schedule interview'}</button></div></motion.div></motion.div>}</AnimatePresence>
+      <AnimatePresence>{interviewApp && <motion.div className="fixed inset-0 z-[80] overflow-y-auto bg-black/40 p-3 sm:p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => !savingInterview && setInterviewApp(null)}><motion.div className="mx-auto my-3 max-h-[calc(100vh-1.5rem)] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:my-4 sm:max-h-[calc(100vh-2rem)]" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} onClick={event => event.stopPropagation()}><div className="flex items-center justify-between"><div><h3 className="font-bold text-gray-900">Schedule interview</h3><p className="text-xs text-gray-500">{interviewApp.guard_profiles?.full_name ?? 'Associate Partner'}</p></div><button onClick={() => setInterviewApp(null)}><X size={18} className="text-gray-400" /></button></div><label className="mt-4 block"><span className="form-label">Date and time</span><input type="datetime-local" value={interviewScheduledAt} onChange={event => setInterviewScheduledAt(event.target.value)} className="form-input mt-1"/></label><textarea value={interviewRemarks} onChange={event => setInterviewRemarks(event.target.value)} placeholder="Enter interview location or other remarks" rows={5} className="mt-4 w-full rounded-xl border border-gray-200 p-3 text-sm outline-none focus:border-blue-400" /><div className="mt-4 flex justify-end gap-2"><button onClick={() => setInterviewApp(null)} className="rounded-xl px-4 py-2 text-sm text-gray-600">Cancel</button><button onClick={() => void scheduleInterview()} disabled={savingInterview || !interviewRemarks.trim() || !interviewScheduledAt} className="rounded-xl bg-[#0f1e3c] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{savingInterview ? 'Saving...' : 'Schedule interview'}</button></div></motion.div></motion.div>}</AnimatePresence>
     </motion.div>;
   }
 
@@ -346,7 +351,7 @@ export default function JobApprovals() {
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
                     <span className="text-sm font-bold text-green-700">
-                      {job.salary_amount} GC/{job.payment_type === 'Monthly' ? 'mo gross' : job.payment_type === 'Weekly' ? 'week gross' : job.payment_type === 'Daily' ? 'day gross' : job.payment_type}
+                      {job.salary_amount} 🪙/{job.payment_type === 'Monthly' ? 'mo gross' : job.payment_type === 'Weekly' ? 'week gross' : job.payment_type === 'Daily' ? 'day gross' : job.payment_type}
                     </span>
                     <button
                       onClick={() => toggleExpand(job.id)}
@@ -422,11 +427,11 @@ export default function JobApprovals() {
                             [`Gross ${job.payment_type}`, job.salary_structure.gross_monthly], [`${job.payment_type} Deductions`, job.salary_structure.deductions_monthly],
                             [`Estimated Net ${job.payment_type}`, job.salary_structure.net_monthly], [`${job.payment_type} Employer Cost`, job.salary_structure.employer_cost_monthly],
                             ...(job.payment_type === 'Monthly' ? [['Annual CTC', job.salary_structure.annual_ctc]] : []),
-                          ].map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-2"><span className="block text-slate-500">{label}</span><b>{value} GC</b></div>)}
+                          ].map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-2"><span className="block text-slate-500">{label}</span><b>{value} 🪙</b></div>)}
                         </div>
-                        <div className="mt-3 overflow-x-auto"><table className="min-w-full text-xs"><thead><tr className="border-b text-left text-slate-500"><th className="p-1.5">Component</th><th className="p-1.5">Category</th><th className="p-1.5 text-right">{job.payment_type}</th></tr></thead><tbody>{job.salary_structure.components.filter((row: any) => row.enabled).map((row: any) => <tr key={row.id ?? row.code} className="border-b"><td className="p-1.5">{row.name}</td><td className="p-1.5 capitalize">{String(row.category).replace('_', ' ')}</td><td className="p-1.5 text-right">{row.monthly_amount} GC</td></tr>)}</tbody></table></div>
-                      </div> : <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Legacy gross salary {job.salary_amount} GC; no component breakdown is stored.</div>}
-                      {job.minimum_wage_snapshots?.[0] && <div className={`mb-3 rounded-xl border p-3 text-xs ${job.minimum_wage_snapshots[0].compliance_status === 'COMPLIANT' ? 'border-green-200 bg-green-50 text-green-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}><p className="font-bold">Minimum Wage: {String(job.minimum_wage_snapshots[0].compliance_status).replaceAll('_',' ')}</p><p className="mt-1">Resolution: {String(job.minimum_wage_snapshots[0].resolution_status).replaceAll('_',' ')}{job.minimum_wage_snapshots[0].applied_wage_floor ? ` · Required ${job.minimum_wage_snapshots[0].applied_wage_floor} GC` : ''}{job.minimum_wage_snapshots[0].shortfall && Number(job.minimum_wage_snapshots[0].shortfall) > 0 ? ` · Shortfall ${job.minimum_wage_snapshots[0].shortfall} GC` : ''}</p></div>}
+                        <div className="mt-3 overflow-x-auto"><table className="min-w-full text-xs"><thead><tr className="border-b text-left text-slate-500"><th className="p-1.5">Component</th><th className="p-1.5">Category</th><th className="p-1.5 text-right">{job.payment_type}</th></tr></thead><tbody>{job.salary_structure.components.filter((row: any) => row.enabled).map((row: any) => <tr key={row.id ?? row.code} className="border-b"><td className="p-1.5">{row.name}</td><td className="p-1.5 capitalize">{String(row.category).replace('_', ' ')}</td><td className="p-1.5 text-right">{row.monthly_amount} 🪙</td></tr>)}</tbody></table></div>
+                      </div> : <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Legacy gross salary {job.salary_amount} 🪙; no component breakdown is stored.</div>}
+                      {job.minimum_wage_snapshots?.[0] && <div className={`mb-3 rounded-xl border p-3 text-xs ${job.minimum_wage_snapshots[0].compliance_status === 'COMPLIANT' ? 'border-green-200 bg-green-50 text-green-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}><p className="font-bold">Minimum Wage: {String(job.minimum_wage_snapshots[0].compliance_status).replaceAll('_',' ')}</p><p className="mt-1">Resolution: {String(job.minimum_wage_snapshots[0].resolution_status).replaceAll('_',' ')}{job.minimum_wage_snapshots[0].applied_wage_floor ? ` · Required ${job.minimum_wage_snapshots[0].applied_wage_floor} 🪙` : ''}{job.minimum_wage_snapshots[0].shortfall && Number(job.minimum_wage_snapshots[0].shortfall) > 0 ? ` · Shortfall ${job.minimum_wage_snapshots[0].shortfall} 🪙` : ''}</p></div>}
                       {job.description && (
                         <p className="text-xs text-gray-500 pb-3">{job.description}</p>
                       )}
@@ -567,7 +572,9 @@ export default function JobApprovals() {
                   {associateTypes.map(type => <option key={type.id} value={type.code}>{type.name}</option>)}
                 </select>
               </label>
-              <label><span className="form-label">Payment Type</span><select value={jobForm.payment_type} onChange={event => setJobForm(current => ({ ...current, payment_type: event.target.value }))} className="form-input">{(salaryStructure ? ['Monthly', 'Weekly', 'Daily'] : ['Monthly', 'Weekly', 'Daily', 'Contract', 'Shift-based']).map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+              <label><span className="form-label">Payment Type</span><select value={jobForm.payment_type} onChange={event => setJobForm(current => ({ ...current, payment_type: event.target.value }))} className="form-input">{(salaryStructure ? ['Monthly', 'Weekly', 'Daily', 'Custom'] : ['Monthly', 'Weekly', 'Daily', 'Custom', 'Contract', 'Shift-based']).map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+              {jobForm.payment_type === 'Custom' && <JobField label="Custom duration (days)" value={jobForm.custom_payment_days} onChange={value => setJobForm(current => ({ ...current, custom_payment_days: value.replace(/\D/g, '') }))} />}
+              {jobForm.payment_type === 'Custom' && <JobField label="Full Custom-period salary" value={jobForm.custom_salary_amount} onChange={value => setJobForm(current => ({ ...current, custom_salary_amount: value.replace(/[^\d.]/g, '') }))} />}
               <JobField label="Shift" value={jobForm.shift_type} onChange={value => setJobForm(current => ({ ...current, shift_type: value }))} />
               <JobField label="Duty Hours" value={jobForm.duty_hours} onChange={value => setJobForm(current => ({ ...current, duty_hours: value }))} />
               <JobField label="Start Date *" type="date" value={jobForm.start_date} onChange={value => setJobForm(current => ({ ...current, start_date: value }))} />
@@ -580,10 +587,10 @@ export default function JobApprovals() {
               </label>
               <label className="sm:col-span-2 xl:col-span-4"><span className="form-label">Description</span><textarea value={jobForm.description} onChange={event => setJobForm(current => ({ ...current, description: event.target.value }))} className="form-input min-h-24" /></label>
             </div>
-            <div className="mt-6">
+            {jobForm.payment_type !== 'Custom' && <div className="mt-6">
               <SalaryStructurePanel value={salaryStructure} legacySalary={editingJob?.salary_amount} paymentFrequency={salaryPaymentFrequency(jobForm.payment_type)} onChange={value => { if (!salaryStructure && !['Monthly', 'Weekly', 'Daily'].includes(jobForm.payment_type)) setJobForm(current => ({ ...current, payment_type: 'Monthly' })); setSalaryStructure(value); }} scope="admin" employerId={companies.find(company => company.id === jobForm.company_id)?.employerId} policyContext={{ state: sites.find(site => site.id === jobForm.site_id)?.state, effective_date: jobForm.start_date || undefined, establishment_type: companies.find(company => company.id === jobForm.company_id)?.businessType, employee_category: jobForm.guard_type || undefined }} />
               <MinimumWagePanel scope="admin" state={sites.find(site => site.id === jobForm.site_id)?.state ?? companies.find(company => company.id === jobForm.company_id)?.state} district={sites.find(site => site.id === jobForm.site_id)?.city} jobRole={jobForm.guard_type} employmentCategory={jobForm.category} effectiveDate={jobForm.start_date} paymentType={jobForm.payment_type} salaryStructure={salaryStructure} />
-            </div>
+            </div>}
             <div className="mt-6 flex justify-end gap-3">
               <button onClick={() => setFormOpen(false)} className="rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-semibold text-gray-700">Cancel</button>
               <button onClick={saveJob} disabled={acting === (editingJob?.id ?? 'create')} className="rounded-xl px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60" style={{ background: '#0f1e3c' }}>{acting === (editingJob?.id ?? 'create') ? 'Saving…' : editingJob ? 'Save Changes' : 'Create Job'}</button>

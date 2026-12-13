@@ -5,7 +5,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Shield, Eye, EyeOff, Lock, Mail, RefreshCw, CheckCircle } from 'lucide-react';
 import GranviaLogo from '../GranviaLogo';
-import { signInWithRole, LoginOtpRequiredError } from '../../services/authService';
+import { signIn, signInWithRole, LoginOtpRequiredError } from '../../services/authService';
 import { getErrorMessage } from '../../services/apiErrors';
 import { UserRole } from '../../lib/apiTypes';
 import { LoginOtpDialog, ForgotPasswordDialog } from './OtpDialogs';
@@ -13,9 +13,10 @@ import { LoginOtpDialog, ForgotPasswordDialog } from './OtpDialogs';
 interface PortalLoginScreenProps {
   onLogin: () => void;
   onBackToLanding: () => void;
-  role: UserRole;
+  role?: UserRole;
   title: string;
   subtitle: string;
+  backLabel?: string;
   initialEmail?: string;
   initialPassword?: string;
 }
@@ -59,7 +60,7 @@ function AnimatedCounter({ target }: { target: number }) {
   return <>{count.toLocaleString()}+</>;
 }
 
-export default function PortalLoginScreen({ onLogin, onBackToLanding, role, title, subtitle }: PortalLoginScreenProps) {
+export default function PortalLoginScreen({ onLogin, onBackToLanding, role, title, subtitle, backLabel = 'Main landing page' }: PortalLoginScreenProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -107,7 +108,8 @@ export default function PortalLoginScreen({ onLogin, onBackToLanding, role, titl
 
     setLoading(true);
     try {
-      await signInWithRole(email, password, role);
+      if (role) await signInWithRole(email, password, role);
+      else await signIn(email, password);
     } catch (err) {
       setLoading(false);
       if (err instanceof LoginOtpRequiredError) {
@@ -412,7 +414,7 @@ export default function PortalLoginScreen({ onLogin, onBackToLanding, role, titl
               className="mx-auto mt-3 flex items-center gap-1.5 text-xs font-semibold text-gray-500 hover:text-gray-800"
             >
               <ArrowLeft size={14} />
-              Main landing page
+              {backLabel}
             </button>
           </motion.div>
         </div>

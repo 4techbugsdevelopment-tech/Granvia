@@ -5,10 +5,12 @@ import { z } from 'zod';
 import { prisma } from '../prisma';
 import { HttpError } from '../utils/http';
 import { snakeKeys } from '../utils/serialize';
-import { attachGuardProfiles } from '../utils/enrich';
+import { attachAttendanceAllocations, attachGuardProfiles } from '../utils/enrich';
+import { dayStart, nextDay } from '../utils/queryFilters';
 import { autoCheckoutExpiredAttendance, scheduledCheckout } from '../services/attendanceAutoCheckout';
 import { env } from '../config/env';
 import { debitEmployerWalletForPayment } from './walletController';
+import { attendancePayableAmount, classifyAttendancePaymentType } from '../services/attendanceSettlementService';
 import {
   getAttendanceLocationPolicy,
   validateAttendanceLocation,
@@ -23,7 +25,11 @@ const jobInclude = {
     select: {
       id: true,
       title: true,
+      category: true,
+      guardType: true,
       dutyHours: true,
+      shiftType: true,
+      startDate: true,
       company: { select: { id: true, companyName: true, registeredAddress: true, billingAddress: true, city: true, state: true, pincode: true } },
       site: { select: { id: true, siteName: true, address: true, city: true, state: true, pincode: true, latitude: true, longitude: true, locationVerificationStatus: true } },
     },
@@ -659,9 +665,9 @@ export async function checkOut(req: Request, res: Response) {
       throw new HttpError(403, 'Forbidden.');
     }
 
-    if (record.outTime) {
-      throw new HttpError(422, 'Already checked out for this record.');
-    }
+    // A mobile retry after a successful response loss is a no-op. Checkout
+    // never pays salary; it only completes the attendance evidence.
+    if (record.outTime) return res.json(snakeKeys(record));
 
     const data = checkOutSchema.parse(req.body);
     if (!record.jobId || !record.job) throw new HttpError(422, 'Attendance is not linked to a job location.');
@@ -675,8 +681,8 @@ export async function checkOut(req: Request, res: Response) {
       ? Math.round(((outTime.getTime() - record.inTime.getTime()) / 3_600_000) * 100) / 100
       : null;
 
-    const updated = await prisma.attendanceRecord.update({
-      where: { id: record.id },
+    const checkout = await prisma.attendanceRecord.updateMany({
+      where: { id: record.id, outTime: null },
       data: {
         outTime,
         totalHours,
@@ -699,8 +705,16 @@ export async function checkOut(req: Request, res: Response) {
         checkoutMethod: 'associate',
         guardRemarks: data.guard_remarks ?? record.guardRemarks,
       },
-      include: jobInclude,
     });
+
+    // Only the first concurrent request may write checkout evidence or its
+    // audit event. A loser returns the committed record unchanged.
+    if (checkout.count === 0) {
+      const alreadyCompleted = await prisma.attendanceRecord.findUnique({ where: { id: record.id }, include: jobInclude });
+      if (!alreadyCompleted) throw new HttpError(404, 'Not found.');
+      return res.json(snakeKeys(alreadyCompleted));
+    }
+    const updated = await prisma.attendanceRecord.findUniqueOrThrow({ where: { id: record.id }, include: jobInclude });
 
     await writeAttendanceAudit(prisma, {
       eventType: 'check_out',
@@ -1023,34 +1037,14 @@ export function payableAmount(record: {
   } | null;
   guardProfile: { dailyRate: Prisma.Decimal | null; hourlyRate: Prisma.Decimal | null } | null;
 }) {
-  const paymentType = String(record.job?.paymentType ?? 'Daily').toLowerCase();
-  if (paymentType.includes('hour')) {
-    const rate = Number(record.guardProfile?.hourlyRate ?? record.job?.salaryAmount ?? 0);
-    if (rate <= 0) throw new HttpError(422, 'Associate hourly rate or job hourly amount is required before attendance can be settled.');
-    const hours = Number(record.totalHours ?? 0);
-    return Math.round(rate * hours * 100) / 100;
-  }
-
-  if ((paymentType === 'daily' || paymentType.includes('day')) && record.job?.salaryStructure) {
-    const netDailyAmount = Number(record.job.salaryStructure.netMonthly);
-    if (netDailyAmount <= 0) throw new HttpError(422, 'The job daily net amount must be greater than zero before attendance can be settled.');
-    return Math.round(netDailyAmount * 100) / 100;
-  }
-
-  if (paymentType.includes('week')) {
-    throw new HttpError(422, 'Weekly jobs must be settled through a completed full-week payroll period. Attendance approval cannot create a daily wallet payout.');
-  }
-
-  if (paymentType.includes('month')) {
-    throw new HttpError(422, 'Monthly jobs must be settled through a completed full-month payroll period. Attendance approval cannot create a daily wallet payout.');
-  }
-
-  const configuredDailyRate = Number(record.guardProfile?.dailyRate ?? 0);
-  if (configuredDailyRate > 0) return Math.round(configuredDailyRate * 100) / 100;
-
-  const rate = Number(record.job?.salaryAmount ?? 0);
-  if (rate <= 0) throw new HttpError(422, 'Associate daily rate or job salary/payment amount is required before attendance can be settled.');
-  return Math.round(rate * 100) / 100;
+  return attendancePayableAmount({
+    paymentType: record.job?.paymentType,
+    totalHours: record.totalHours,
+    jobAmount: record.job?.salaryAmount,
+    structuredNetAmount: record.job?.salaryStructure?.netMonthly,
+    dailyRate: record.guardProfile?.dailyRate,
+    hourlyRate: record.guardProfile?.hourlyRate,
+  });
 }
 
 async function notifyRole(role: string, title: string, message: string, type = 'attendance_settlement') {
@@ -1082,7 +1076,10 @@ async function decideAttendance(recordId: string, actorId: string, actorRole: 'e
       throw new HttpError(422, 'Only completed attendance with valid hours can be approved or rejected.');
     }
     if (['approved', 'verified'].includes(record.status)) {
-      throw new HttpError(422, 'This attendance is already approved.');
+      if (data.status === 'approved') {
+        return { record, settlementCreated: false, paymentFrequency: classifyAttendancePaymentType(record.job?.paymentType) };
+      }
+      throw new HttpError(422, 'This attendance is already approved and cannot be rejected through a retry.');
     }
     if (record.status === 'rejected') {
       throw new HttpError(422, 'This attendance is already rejected. Ask the associate to edit and resubmit it.');
@@ -1117,8 +1114,8 @@ async function decideAttendance(recordId: string, actorId: string, actorRole: 'e
     if (!record.employerUserId) throw new HttpError(422, 'Attendance is not linked to an employer.');
     if (!record.jobId || !record.job) throw new HttpError(422, 'Attendance is not linked to a payable job.');
 
-    const paymentFrequency = String(record.job.paymentType ?? 'Daily').trim().toLowerCase();
-    const deferredFrequency = paymentFrequency.includes('week') ? 'weekly' : paymentFrequency.includes('month') ? 'monthly' : null;
+    const paymentFrequency = classifyAttendancePaymentType(record.job.paymentType);
+    const deferredFrequency = paymentFrequency === 'weekly' || paymentFrequency === 'monthly' ? paymentFrequency : null;
     if (deferredFrequency) {
       const approved = await tx.attendanceRecord.update({
         where: { id: record.id },
@@ -1250,7 +1247,7 @@ async function decideAttendance(recordId: string, actorId: string, actorRole: 'e
       metadata: { settlement_created: true },
       requestContext,
     });
-    return { record: approved, settlementCreated: true, paymentFrequency: paymentFrequency || 'daily' };
+    return { record: approved, settlementCreated: true, paymentFrequency };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
   if (data.status === 'approved' && updated.settlementCreated) {
@@ -1530,14 +1527,55 @@ export async function decideExceptionRequest(req: Request, res: Response) {
 export async function employerIndex(req: Request, res: Response) {
   await autoCheckoutExpiredAttendance();
   const companyId = req.query.company_id as string | undefined;
-  const records = await prisma.attendanceRecord.findMany({
-    where: { employerUserId: req.user!.id, ...(companyId ? { companyId } : {}) },
+  const siteId = typeof req.query.site_id === 'string' ? req.query.site_id.trim() : '';
+  const guardId = typeof req.query.guard_id === 'string' ? req.query.guard_id.trim() : '';
+  const dateFrom = typeof req.query.date_from === 'string' ? dayStart(req.query.date_from) : null;
+  const dateTo = typeof req.query.date_to === 'string' ? nextDay(req.query.date_to) : null;
+  const pageRequested = req.query.page !== undefined || req.query.page_size !== undefined;
+  const page = Math.max(1, Math.trunc(Number(req.query.page ?? 1)) || 1);
+  const pageSize = Math.min(100, Math.max(10, Math.trunc(Number(req.query.page_size ?? 25)) || 25));
+  const where = {
+    employerUserId: req.user!.id,
+    ...(companyId ? { companyId } : {}),
+    ...(siteId ? { siteId } : {}),
+    ...(guardId ? { guardUserId: guardId } : {}),
+    ...((dateFrom || dateTo) ? { attendanceDate: { ...(dateFrom ? { gte: dateFrom } : {}), ...(dateTo ? { lt: dateTo } : {}) } } : {}),
+  };
+  const [records, total] = await Promise.all([prisma.attendanceRecord.findMany({
+    where,
     include: jobInclude,
-    orderBy: { attendanceDate: 'desc' },
-  });
+    orderBy: [{ attendanceDate: 'desc' }, { inTime: 'desc' }],
+    ...(pageRequested ? { skip: (page - 1) * pageSize, take: pageSize } : {}),
+  }), pageRequested ? prisma.attendanceRecord.count({ where }) : Promise.resolve(0)]);
 
   const rows = snakeKeys(records) as Array<Record<string, unknown> & { guard_user_id?: string }>;
-  return res.json(await attachGuardProfiles(rows));
+  const enriched = await attachGuardProfiles(rows);
+  const allocated = await attachAttendanceAllocations(enriched);
+  if (!pageRequested) return res.json(allocated);
+  return res.json({
+    items: allocated,
+    pagination: { page, page_size: pageSize, total, total_pages: Math.max(1, Math.ceil(total / pageSize)) },
+  });
+}
+
+/** GET /employer/attendance/options */
+export async function employerAttendanceOptions(req: Request, res: Response) {
+  const companyId = typeof req.query.company_id === 'string' ? req.query.company_id.trim() : '';
+  const where = { employerUserId: req.user!.id, ...(companyId ? { companyId } : {}) };
+  const [sites, records] = await Promise.all([
+    prisma.companySite.findMany({ where, select: { id: true, siteName: true, status: true }, orderBy: { siteName: 'asc' } }),
+    prisma.attendanceRecord.findMany({ where, select: { guardUserId: true }, distinct: ['guardUserId'] }),
+  ]);
+  const guardIds = records.map(record => record.guardUserId);
+  const guards = guardIds.length ? await prisma.guardProfile.findMany({
+    where: { userId: { in: guardIds } },
+    select: { employeeId: true, userId: true, fullName: true },
+    orderBy: { fullName: 'asc' },
+  }) : [];
+  return res.json({
+    sites: sites.map(site => ({ id: site.id, label: site.siteName, status: site.status })),
+    associates: guards.map(guard => ({ id: guard.userId, employee_id: guard.employeeId, label: guard.fullName ?? 'Associate' })),
+  });
 }
 
 /** PATCH /employer/attendance/:record/status */

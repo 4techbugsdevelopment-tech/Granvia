@@ -5,7 +5,7 @@ import { PageHeader, StatTile, Table, Pill } from './_adminUi';
 import { completeWalletRechargeRequest, listAdminWallets } from '../../services/walletService';
 import { getErrorMessage } from '../../services/apiErrors';
 
-const gc = (n: number) => `${Number(n || 0).toLocaleString('en-IN')} GC`;
+const gc = (n: number) => `${Number(n || 0).toLocaleString('en-IN')} 🪙`;
 const tone = (s: string) => s === 'completed' ? 'green' : s === 'pending' ? 'amber' : 'red';
 
 export default function WalletPayments() {

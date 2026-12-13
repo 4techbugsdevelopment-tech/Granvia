@@ -28,6 +28,7 @@ import * as salary from '../controllers/salaryStructureController';
 import * as lwf from '../controllers/lwfController';
 import * as minimumWage from '../controllers/minimumWageController';
 import * as dashboardTransactions from '../controllers/dashboardTransactionController';
+import * as dashboardOverview from '../controllers/dashboardOverviewController';
 import * as associateProfile from '../controllers/associateProfileController';
 import * as attendanceLocationSettings from '../controllers/attendanceLocationSettingsController';
 
@@ -64,6 +65,7 @@ router.post('/admin/guards/:guard/agreement/:agreement/supersede', asyncHandler(
 
 router.get('/admin/reports/counts', asyncHandler(report.adminCounts));
 router.get('/admin/dashboard/transactions', asyncHandler(dashboardTransactions.index));
+router.get('/admin/dashboard/overview', asyncHandler(dashboardOverview.adminOverview));
 router.get('/admin/settings/attendance-location', asyncHandler(attendanceLocationSettings.show));
 router.patch('/admin/settings/attendance-location', asyncHandler(attendanceLocationSettings.update));
 router.get('/admin/settings/attendance-location/audits', asyncHandler(attendanceLocationSettings.audits));

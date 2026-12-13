@@ -6,6 +6,7 @@ export type AccountStatus = 'Pending' | 'Active' | 'Blocked';
 
 export type Guard = {
   id: string;
+  employeeId: string;
   fullName: string;
   mobile: string;
   email: string;

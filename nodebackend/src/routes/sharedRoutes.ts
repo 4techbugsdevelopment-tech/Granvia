@@ -63,6 +63,7 @@ router.get('/me/roles', asyncHandler(roles.active));
 
 router.get('/me/notifications', asyncHandler(notification.index));
 router.patch('/me/notifications/:notification/read', asyncHandler(notification.markRead));
+router.get('/me/notifications/:notification/destination', asyncHandler(notification.destination));
 router.get('/me/documents/:document', asyncHandler(hiringDocument.download));
 
 router.get('/me/support-tickets', asyncHandler(support.index));

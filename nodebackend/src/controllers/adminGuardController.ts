@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma';
 import { HttpError } from '../utils/http';
 import { hashPassword } from '../utils/password';
@@ -93,6 +94,7 @@ export async function index(req: Request, res: Response) {
               { fullName: { contains: search } },
               { email: { contains: search } },
               { mobile: { contains: search } },
+              { guardProfile: { is: { employeeId: { contains: search } } } },
             ],
           }
         : {}),
@@ -140,7 +142,7 @@ export async function store(req: Request, res: Response) {
       data: { userId: created.id, ...guardProfileWrite(data), verificationStatus: 'pending' } as never,
     });
     return created;
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
   const withProfile = await prisma.user.findUnique({ where: { id: user.id }, include: { guardProfile: true } });
   const serialized = serializeUserRow(withProfile as unknown as Record<string, unknown>);
@@ -184,13 +186,14 @@ export async function update(req: Request, res: Response) {
 
     const profileFields = guardProfileWrite(data);
     if (Object.keys(profileFields).length) {
-      await tx.guardProfile.upsert({
-        where: { userId: guard.id },
-        create: { userId: guard.id, ...profileFields } as never,
-        update: profileFields as never,
-      });
+      const existingProfile = await tx.guardProfile.findUnique({ where: { userId: guard.id }, select: { id: true } });
+      if (existingProfile) {
+        await tx.guardProfile.update({ where: { userId: guard.id }, data: profileFields as never });
+      } else {
+        await tx.guardProfile.create({ data: { userId: guard.id, ...profileFields } as never });
+      }
     }
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
   const fresh = await prisma.user.findUnique({ where: { id: guard.id }, include: { guardProfile: true } });
   if (data.verification_status === 'verified') {
@@ -225,29 +228,79 @@ export async function destroy(req: Request, res: Response) {
   if (!guard || guard.role !== 'guard') throw new HttpError(404, 'Not an associate account.');
   if (guard.isReviewAccount) throw new HttpError(403, 'Protected review accounts cannot be modified through normal administration.');
 
-  const applications = await prisma.jobApplication.findMany({ where: { guardUserId: guard.id }, select: { id: true } });
-  const applicationIds = applications.map((application) => application.id);
   const tickets = await prisma.supportTicket.findMany({ where: { userId: guard.id }, select: { id: true } });
   const ticketIds = tickets.map((ticket) => ticket.id);
   const wallets = await prisma.associateWallet.findMany({ where: { guardUserId: guard.id }, select: { id: true } });
   const walletIds = wallets.map((wallet) => wallet.id);
 
+  // Preserve immutable employment, attendance, interview audit, agreement, and financial history.
+  const [
+    applicationCount,
+    interviewCount,
+    interviewAuditCount,
+    offerCount,
+    agreementCount,
+    partnerAgreementCount,
+    partnerAgreementAuditCount,
+    attendanceCount,
+    attendanceExceptionCount,
+    attendanceAuditCount,
+    paymentCount,
+    payrollResultCount,
+    payrollPaymentCount,
+    withdrawalCount,
+    walletTxCount,
+    associateWalletTxCount,
+  ] = await Promise.all([
+    prisma.jobApplication.count({ where: { guardUserId: guard.id } }),
+    prisma.interviewRequest.count({ where: { guardUserId: guard.id } }),
+    prisma.interviewRequestAudit.count({ where: { interviewRequest: { guardUserId: guard.id } } }),
+    prisma.jobOffer.count({ where: { guardUserId: guard.id } }),
+    prisma.agreement.count({ where: { guardUserId: guard.id } }),
+    prisma.associatePartnerAgreement.count({ where: { associatePartnerId: guard.id } }),
+    prisma.associatePartnerAgreementAudit.count({ where: { associatePartnerId: guard.id } }),
+    prisma.attendanceRecord.count({ where: { guardUserId: guard.id } }),
+    prisma.attendanceExceptionRequest.count({ where: { guardUserId: guard.id } }),
+    prisma.attendanceAuditEvent.count({ where: { guardUserId: guard.id } }),
+    prisma.payment.count({ where: { guardUserId: guard.id } }),
+    prisma.payrollResult.count({ where: { guardUserId: guard.id } }),
+    prisma.payrollPayment.count({ where: { guardUserId: guard.id } }),
+    prisma.withdrawalRequest.count({ where: { guardUserId: guard.id } }),
+    prisma.walletTransaction.count({ where: { guardUserId: guard.id } }),
+    walletIds.length
+      ? prisma.associateWalletTransaction.count({ where: { walletId: { in: walletIds } } })
+      : Promise.resolve(0),
+  ]);
+
+  const hasProtectedHistory =
+    applicationCount > 0 ||
+    interviewCount > 0 ||
+    interviewAuditCount > 0 ||
+    offerCount > 0 ||
+    agreementCount > 0 ||
+    partnerAgreementCount > 0 ||
+    partnerAgreementAuditCount > 0 ||
+    attendanceCount > 0 ||
+    attendanceExceptionCount > 0 ||
+    attendanceAuditCount > 0 ||
+    paymentCount > 0 ||
+    payrollResultCount > 0 ||
+    payrollPaymentCount > 0 ||
+    withdrawalCount > 0 ||
+    walletTxCount > 0 ||
+    associateWalletTxCount > 0;
+
+  if (hasProtectedHistory) {
+    throw new HttpError(
+      409,
+      'This Associate has employment, interview, attendance, agreement, or financial audit history that must be retained. Block or deactivate the account instead of deleting it.'
+    );
+  }
+
   await prisma.$transaction([
-    ...(applicationIds.length ? [prisma.applicationStatusLog.deleteMany({ where: { applicationId: { in: applicationIds } } })] : []),
-    prisma.interviewRequest.deleteMany({ where: { guardUserId: guard.id } }),
-    prisma.jobOffer.deleteMany({ where: { guardUserId: guard.id } }),
-    prisma.agreement.deleteMany({ where: { guardUserId: guard.id } }),
-    prisma.payment.deleteMany({ where: { guardUserId: guard.id } }),
-    prisma.attendanceRecord.deleteMany({ where: { guardUserId: guard.id } }),
-    prisma.jobApplication.deleteMany({ where: { guardUserId: guard.id } }),
     prisma.guardDocument.deleteMany({ where: { guardUserId: guard.id } }),
     prisma.guardAvailability.deleteMany({ where: { guardUserId: guard.id } }),
     prisma.guardAadhaarVerification.deleteMany({ where: { guardUserId: guard.id } }),
-    prisma.associatePartnerAgreementAudit.deleteMany({ where: { associatePartnerId: guard.id } }),
-    prisma.associatePartnerAgreement.deleteMany({ where: { associatePartnerId: guard.id } }),
-    prisma.withdrawalRequest.deleteMany({ where: { guardUserId: guard.id } }),
-    prisma.walletTransaction.deleteMany({ where: { guardUserId: guard.id } }),
-    ...(walletIds.length ? [prisma.associateWalletTransaction.deleteMany({ where: { walletId: { in: walletIds } } })] : []),
     prisma.associateWallet.deleteMany({ where: { guardUserId: guard.id } }),
     ...(ticketIds.length ? [prisma.supportTicketMessage.deleteMany({ where: { ticketId: { in: ticketIds } } })] : []),
     prisma.supportTicket.deleteMany({ where: { userId: guard.id } }),

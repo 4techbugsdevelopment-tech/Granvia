@@ -252,7 +252,7 @@ async function platformAssociateMaster(db: Db, q: Query, skip: number, take: num
     db.user.groupBy({ by: ['accountStatus'], where, _count: { _all: true } }),
     db.user.findMany({ where, skip, take, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: {
       id: true, fullName: true, email: true, mobile: true, accountStatus: true, createdAt: true,
-      guardProfile: { select: { city: true, state: true, verificationStatus: true, experience: true, qualification: true } },
+      guardProfile: { select: { employeeId: true, city: true, state: true, verificationStatus: true, experience: true, qualification: true } },
     } }),
   ]);
   const ids = users.map(user => user.id);
@@ -280,12 +280,12 @@ async function platformAssociateMaster(db: Db, q: Query, skip: number, take: num
       { code: 'ASSOCIATE_LIFETIME_METRICS', section: 'associates', message: 'Registration dates filter Associate accounts. Work, attendance and earnings columns are lifetime recorded metrics for each displayed Associate and are not restricted by the registration-date filter.' },
       { code: 'RECORDED_EARNINGS_ONLY', section: 'earnings', message: 'Completed earnings are stored completed payment records. They are not independent proof of bank payout; processing amounts are shown separately.' },
     ],
-    columns: col(['name', 'Associate'], ['mobile', 'Mobile'], ['email', 'Email'], ['registered_at', 'Registered at'], ['account_status', 'Account status'], ['verification', 'Verification'], ['city', 'City'], ['state', 'State'], ['experience', 'Experience'], ['qualification', 'Qualification'], ['applications', 'Applications'], ['work_history_records', 'Hired / work history records'], ['attendance_records', 'Attendance records'], ['recorded_hours', 'Recorded hours'], ['completed_earnings', 'Recorded completed earnings (GC)'], ['processing_earnings', 'Recorded processing earnings (GC)'], ['id', 'Associate ID']),
+    columns: col(['employee_id', 'Employee ID'], ['name', 'Associate'], ['mobile', 'Mobile'], ['email', 'Email'], ['registered_at', 'Registered at'], ['account_status', 'Account status'], ['verification', 'Verification'], ['city', 'City'], ['state', 'State'], ['experience', 'Experience'], ['qualification', 'Qualification'], ['applications', 'Applications'], ['work_history_records', 'Hired / work history records'], ['attendance_records', 'Attendance records'], ['recorded_hours', 'Recorded hours'], ['completed_earnings', 'Recorded completed earnings (GC)'], ['processing_earnings', 'Recorded processing earnings (GC)']),
     items: users.map(user => {
       const app = applicationMetrics.get(user.id) ?? {};
       const att = attendanceMetrics.get(user.id);
       const pay = paymentMetrics.get(user.id) ?? {};
-      return { id: user.id, name: user.fullName, mobile: user.mobile, email: user.email, registered_at: iso(user.createdAt), account_status: user.accountStatus,
+      return { id: user.id, employee_id: user.guardProfile?.employeeId ?? null, name: user.fullName, mobile: user.mobile, email: user.email, registered_at: iso(user.createdAt), account_status: user.accountStatus,
         verification: user.guardProfile?.verificationStatus ?? null, city: user.guardProfile?.city ?? null, state: user.guardProfile?.state ?? null,
         experience: user.guardProfile?.experience ?? null, qualification: user.guardProfile?.qualification ?? null,
         applications: Object.values(app).reduce((sum, count) => sum + count, 0),
@@ -311,7 +311,7 @@ async function associateMaster(db: Db, actor: ReportActor, q: Query, skip: numbe
   const users = await readInChunks(groups.map(group => group.guardUserId), batch => db.user.findMany({
     where: { id: { in: batch }, role: 'guard', ...(q.status ? { accountStatus: q.status } : {}) },
     select: { id: true, fullName: true, email: true, mobile: true, accountStatus: true,
-      guardProfile: { select: { city: true, state: true, verificationStatus: true, experience: true, qualification: true } } },
+      guardProfile: { select: { employeeId: true, city: true, state: true, verificationStatus: true, experience: true, qualification: true } } },
   }));
   const byId = new Map(users.map(user => [user.id, user]));
   const matching = groups.filter(group => byId.has(group.guardUserId));
@@ -326,7 +326,7 @@ async function associateMaster(db: Db, actor: ReportActor, q: Query, skip: numbe
   const page = matching.slice(skip, skip + take);
   const rows = page.map(group => {
     const user = byId.get(group.guardUserId)!; const profile = user.guardProfile; const applicationStatuses = statuses.get(user.id) ?? {};
-    return { id: user.id, name: user.fullName, email: user.email, mobile: user.mobile, account_status: user.accountStatus,
+    return { id: user.id, employee_id: profile?.employeeId ?? null, name: user.fullName, email: user.email, mobile: user.mobile, account_status: user.accountStatus,
       verification: profile?.verificationStatus ?? null, city: profile?.city ?? null, state: profile?.state ?? null,
       experience: profile?.experience ?? null, qualification: profile?.qualification ?? null, applications: group._count._all,
       workforce_positions: FILLED_APPLICATION_STATUSES.reduce((sum, status) => sum + (applicationStatuses[status] ?? 0), 0),
@@ -339,7 +339,7 @@ async function associateMaster(db: Db, actor: ReportActor, q: Query, skip: numbe
   const workforce = matching.filter(group => FILLED_APPLICATION_STATUSES.some(status => (statuses.get(group.guardUserId)?.[status] ?? 0) > 0)).length;
   return { total: matching.length, basis: 'Employer-owned job applications applied_at (IST); profile and account fields are current',
     warnings: [{ code: 'CURRENT_ASSOCIATE_PROFILE', section: 'associates', message: 'The list is deduplicated from applications to your jobs. Profile, verification and account values are current; workforce positions are current application statuses, not historical employment events.' }],
-    columns: col(['name', 'Associate'], ['mobile', 'Mobile'], ['email', 'Email'], ['account_status', 'Account status'], ['verification', 'Verification'], ['city', 'City'], ['state', 'State'], ['experience', 'Experience'], ['qualification', 'Qualification'], ['applications', 'Applications'], ['workforce_positions', 'Current workforce positions'], ['application_statuses', 'Application statuses'], ['first_applied_at', 'First applied at'], ['last_applied_at', 'Last applied at'], ['id', 'Associate ID']),
+    columns: col(['employee_id', 'Employee ID'], ['name', 'Associate'], ['mobile', 'Mobile'], ['email', 'Email'], ['account_status', 'Account status'], ['verification', 'Verification'], ['city', 'City'], ['state', 'State'], ['experience', 'Experience'], ['qualification', 'Qualification'], ['applications', 'Applications'], ['workforce_positions', 'Current workforce positions'], ['application_statuses', 'Application statuses'], ['first_applied_at', 'First applied at'], ['last_applied_at', 'Last applied at']),
     items: rows, summary: { associated_associates: matching.length, current_workforce_associates: workforce, current_account_statuses: accountStatuses, application_statuses: pipelineStatuses } };
 }
 
@@ -362,7 +362,7 @@ async function associateWorkHistory(db: Db, actor: ReportActor, q: Query, skip: 
   });
   const pairs = applications.map(application => ({ guardUserId: application.guardUserId, jobId: application.job.id }));
   const [associates, employers, attendanceGroups, paymentGroups, agreements] = await Promise.all([
-    readInChunks(applications.map(application => application.guardUserId), batch => db.user.findMany({ where: { id: { in: batch }, role: 'guard' }, select: { id: true, fullName: true, email: true, mobile: true } })),
+    readInChunks(applications.map(application => application.guardUserId), batch => db.user.findMany({ where: { id: { in: batch }, role: 'guard' }, select: { id: true, fullName: true, email: true, mobile: true, guardProfile: { select: { employeeId: true } } } })),
     readInChunks(applications.map(application => application.job.employerUserId), batch => db.user.findMany({ where: { id: { in: batch }, role: 'employer' }, select: { id: true, fullName: true } })),
     pairs.length ? db.attendanceRecord.groupBy({ by: ['guardUserId', 'jobId', 'status'], where: { OR: pairs }, _count: { _all: true }, _sum: { totalHours: true }, _min: { attendanceDate: true }, _max: { attendanceDate: true } }) : [],
     pairs.length ? db.payment.groupBy({ by: ['guardUserId', 'jobId', 'paymentStatus'], where: { OR: pairs }, _count: { _all: true }, _sum: { amount: true } }) : [],
@@ -397,11 +397,11 @@ async function associateWorkHistory(db: Db, actor: ReportActor, q: Query, skip: 
       { code: 'WORK_HISTORY_DATES', section: 'dates', message: 'From/Through filters use the application date. Job dates come from the job record; first/last attendance are recorded work evidence and may be unavailable.' },
       { code: 'WORK_HISTORY_EARNINGS', section: 'earnings', message: 'Completed and processing earnings are stored payment records for the Associate/job pair. Completed does not independently prove bank payout; salary is the job posting amount and is not added to earnings.' },
     ],
-    columns: col(['associate', 'Associate'], ['mobile', 'Mobile'], ['email', 'Email'], ['employer', 'Employer'], ['company', 'Company'], ['job', 'Job'], ['site', 'Site'], ['work_location', 'Work location'], ['employment_status', 'Employment status'], ['applied_at', 'Applied at'], ['job_start', 'Job start'], ['job_end', 'Job end'], ['shift', 'Shift'], ['duty_hours', 'Duty hours'], ['posted_salary', 'Posted salary (GC)'], ['payment_type', 'Salary basis'], ['attendance_records', 'Attendance records'], ['approved_attendance', 'Approved / verified attendance'], ['attendance_statuses', 'Attendance statuses'], ['recorded_hours', 'Recorded hours'], ['first_attendance', 'First attendance'], ['last_attendance', 'Last attendance'], ['completed_earnings', 'Recorded completed earnings (GC)'], ['processing_earnings', 'Recorded processing earnings (GC)'], ['payment_statuses', 'Payment statuses'], ['agreement_status', 'Agreement status'], ['agreement_number', 'Agreement number'], ['agreement_from', 'Agreement effective from'], ['agreement_until', 'Agreement effective until'], ['agreement_signed_at', 'Agreement signed at'], ['id', 'Application ID']),
+    columns: col(['employee_id', 'Employee ID'], ['associate', 'Associate'], ['mobile', 'Mobile'], ['email', 'Email'], ['employer', 'Employer'], ['company', 'Company'], ['job', 'Job'], ['site', 'Site'], ['work_location', 'Work location'], ['employment_status', 'Employment status'], ['applied_at', 'Applied at'], ['job_start', 'Job start'], ['job_end', 'Job end'], ['shift', 'Shift'], ['duty_hours', 'Duty hours'], ['posted_salary', 'Posted salary (GC)'], ['payment_type', 'Salary basis'], ['attendance_records', 'Attendance records'], ['approved_attendance', 'Approved / verified attendance'], ['attendance_statuses', 'Attendance statuses'], ['recorded_hours', 'Recorded hours'], ['first_attendance', 'First attendance'], ['last_attendance', 'Last attendance'], ['completed_earnings', 'Recorded completed earnings (GC)'], ['processing_earnings', 'Recorded processing earnings (GC)'], ['payment_statuses', 'Payment statuses'], ['agreement_status', 'Agreement status'], ['agreement_number', 'Agreement number'], ['agreement_from', 'Agreement effective from'], ['agreement_until', 'Agreement effective until'], ['agreement_signed_at', 'Agreement signed at'], ['id', 'Application ID']),
     items: applications.map(application => {
       const pair = key(application.guardUserId, application.job.id), user = associateNames.get(application.guardUserId), att = attendance.get(pair), pay = payments.get(pair) ?? {}, agreement = agreementByWork.get(pair), site = application.job.site;
       const location = site ? [site.address, site.city, site.state, site.pincode].filter(Boolean).join(', ') || site.siteName : null;
-      return { id: application.id, associate: user?.fullName ?? 'Unknown Associate', mobile: user?.mobile ?? null, email: user?.email ?? null,
+      return { id: application.id, employee_id: user?.guardProfile?.employeeId ?? null, associate: user?.fullName ?? 'Unknown Associate', mobile: user?.mobile ?? null, email: user?.email ?? null,
         employer: employerNames.get(application.job.employerUserId) ?? 'Deleted / unavailable employer', company: application.job.company?.companyName ?? null,
         job: application.job.title, site: site?.siteName ?? null, work_location: location, employment_status: application.status, applied_at: iso(application.appliedAt),
         job_start: iso(application.job.startDate), job_end: iso(application.job.endDate), shift: application.job.shiftType, duty_hours: application.job.dutyHours,
@@ -439,7 +439,7 @@ async function associateAttendanceHistory(db: Db, actor: ReportActor, q: Query, 
   ]);
   const attendanceIds = rows.map(row => row.id);
   const [associates, employers, payments] = await Promise.all([
-    readInChunks(rows.map(row => row.guardUserId), batch => db.user.findMany({ where: { id: { in: batch }, role: 'guard' }, select: { id: true, fullName: true, mobile: true } })),
+    readInChunks(rows.map(row => row.guardUserId), batch => db.user.findMany({ where: { id: { in: batch }, role: 'guard' }, select: { id: true, fullName: true, mobile: true, guardProfile: { select: { employeeId: true } } } })),
     readInChunks(rows.map(row => row.job?.employerUserId).filter((id): id is string => Boolean(id)), batch => db.user.findMany({ where: { id: { in: batch }, role: 'employer' }, select: { id: true, fullName: true } })),
     attendanceIds.length ? db.payment.findMany({ where: { attendanceId: { in: attendanceIds } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true, attendanceId: true, amount: true, paymentMethod: true, paymentStatus: true, paymentDate: true } }) : [],
   ]);
@@ -455,10 +455,10 @@ async function associateAttendanceHistory(db: Db, actor: ReportActor, q: Query, 
       { code: 'ATTENDANCE_RECORDED_EVIDENCE', section: 'attendance', message: 'Times, hours, locations and statuses are stored attendance evidence. Missing checkout or hours remain unavailable and are not inferred by this report.' },
       { code: 'ATTENDANCE_SETTLEMENT_EVIDENCE', section: 'settlement', message: 'The linked settlement is the latest recorded payment for the attendance entry. Its status is recorded workflow evidence, not independent proof of bank payout.' },
     ],
-    columns: col(['attendance_date', 'Attendance date'], ['associate', 'Associate'], ['mobile', 'Mobile'], ['employer', 'Employer'], ['company', 'Company'], ['job', 'Job'], ['site', 'Site'], ['work_location', 'Work location'], ['check_in', 'Check-in'], ['check_out', 'Check-out'], ['scheduled_out', 'Scheduled checkout'], ['hours', 'Recorded hours'], ['status', 'Attendance status'], ['entry_mode', 'Entry mode'], ['checkout_method', 'Checkout method'], ['associate_remarks', 'Associate remarks'], ['employer_remarks', 'Employer remarks'], ['settlement_amount', 'Linked settlement amount (GC)'], ['settlement_status', 'Linked settlement status'], ['settlement_method', 'Settlement method'], ['settlement_date', 'Settlement date'], ['id', 'Attendance ID']),
+    columns: col(['attendance_date', 'Attendance date'], ['employee_id', 'Employee ID'], ['associate', 'Associate'], ['mobile', 'Mobile'], ['employer', 'Employer'], ['company', 'Company'], ['job', 'Job'], ['site', 'Site'], ['work_location', 'Work location'], ['check_in', 'Check-in'], ['check_out', 'Check-out'], ['scheduled_out', 'Scheduled checkout'], ['hours', 'Recorded hours'], ['status', 'Attendance status'], ['entry_mode', 'Entry mode'], ['checkout_method', 'Checkout method'], ['associate_remarks', 'Associate remarks'], ['employer_remarks', 'Employer remarks'], ['settlement_amount', 'Linked settlement amount (GC)'], ['settlement_status', 'Linked settlement status'], ['settlement_method', 'Settlement method'], ['settlement_date', 'Settlement date'], ['id', 'Attendance ID']),
     items: rows.map(row => {
       const user = associateNames.get(row.guardUserId), payment = paymentByAttendance.get(row.id), site = row.job?.site;
-      return { id: row.id, attendance_date: row.attendanceDate.toISOString().slice(0, 10), associate: user?.fullName ?? 'Unknown Associate', mobile: user?.mobile ?? null,
+      return { id: row.id, attendance_date: row.attendanceDate.toISOString().slice(0, 10), employee_id: user?.guardProfile?.employeeId ?? null, associate: user?.fullName ?? 'Unknown Associate', mobile: user?.mobile ?? null,
         employer: row.job ? employerNames.get(row.job.employerUserId) ?? 'Deleted / unavailable employer' : null, company: row.job?.company?.companyName ?? null,
         job: row.job?.title ?? null, site: site?.siteName ?? null, work_location: site ? [site.address, site.city, site.state, site.pincode].filter(Boolean).join(', ') || site.siteName : null,
         check_in: iso(row.inTime), check_out: iso(row.outTime), scheduled_out: iso(row.scheduledOutTime), hours: row.totalHours == null ? null : money(row.totalHours),
@@ -601,12 +601,12 @@ async function associateWallets(db: Db, actor: ReportActor, q: Query, skip: numb
   const walletWhere: Prisma.AssociateWalletWhereInput = { user: where };
   const aggregate = await db.associateWallet.aggregate({ where: walletWhere, _sum: { availableBalance: true, reservedBalance: true } });
   const stored = await db.associateWallet.count({ where: walletWhere });
-  const rows = await db.user.findMany({ where, skip, take, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true, fullName: true, accountStatus: true, associateWallet: { select: { id: true, availableBalance: true, reservedBalance: true, status: true } } } });
+  const rows = await db.user.findMany({ where, skip, take, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true, fullName: true, accountStatus: true, guardProfile: { select: { employeeId: true } }, associateWallet: { select: { id: true, availableBalance: true, reservedBalance: true, status: true } } } });
   const available = new Prisma.Decimal(aggregate._sum.availableBalance ?? 0), reserved = new Prisma.Decimal(aggregate._sum.reservedBalance ?? 0);
   return { total, basis: 'Current stored wallet snapshot; no date filter',
     warnings: [{ code: 'STORED_WALLETS_ONLY', section: 'balances', message: 'Only existing recorded wallets are read; legacy payments are not imported and wallets are not created. Missing balances are unknown, not zero. Historical opening/closing is unavailable for the Associate ledger.' }],
-    columns: col(['name', 'Associate'], ['account_status', 'Account status'], ['wallet_status', 'Wallet status'], ['available', 'Available (GC)'], ['reserved', 'Reserved (GC)'], ['total_balance', 'Available + reserved (GC)'], ['id', 'Associate ID']),
-    items: rows.map(u => ({ id: u.id, name: u.fullName, account_status: u.accountStatus, wallet_status: u.associateWallet?.status ?? 'not-created', available: u.associateWallet ? money(u.associateWallet.availableBalance) : null, reserved: u.associateWallet ? money(u.associateWallet.reservedBalance) : null, total_balance: u.associateWallet ? u.associateWallet.availableBalance.add(u.associateWallet.reservedBalance).toFixed(2) : null })),
+    columns: col(['employee_id', 'Employee ID'], ['name', 'Associate'], ['account_status', 'Account status'], ['wallet_status', 'Wallet status'], ['available', 'Available (GC)'], ['reserved', 'Reserved (GC)'], ['total_balance', 'Available + reserved (GC)']),
+    items: rows.map(u => ({ id: u.id, employee_id: u.guardProfile?.employeeId ?? null, name: u.fullName, account_status: u.accountStatus, wallet_status: u.associateWallet?.status ?? 'not-created', available: u.associateWallet ? money(u.associateWallet.availableBalance) : null, reserved: u.associateWallet ? money(u.associateWallet.reservedBalance) : null, total_balance: u.associateWallet ? u.associateWallet.availableBalance.add(u.associateWallet.reservedBalance).toFixed(2) : null })),
     summary: { associates: total, stored_wallets: stored, wallets_not_created: total - stored, stored_available: available.toFixed(2), stored_reserved: reserved.toFixed(2), stored_total: available.add(reserved).toFixed(2) },
   };
 }
@@ -616,12 +616,12 @@ async function associateStatement(db: Db, actor: ReportActor, q: Query, skip: nu
   const where: Prisma.AssociateWalletTransactionWhereInput = { wallet: { ...(ownerId ? { guardUserId: ownerId } : {}), user: { role: 'guard' } }, createdAt: reportDateRange(q, 'timestamp'), ...(q.status ? { status: q.status } : {}) };
   const total = await db.associateWalletTransaction.count({ where });
   const groups = await db.associateWalletTransaction.groupBy({ by: ['transactionType', 'status', 'referenceType'], where, _sum: { amount: true }, _count: { _all: true } });
-  const rows = await db.associateWalletTransaction.findMany({ where, skip, take, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true, transactionType: true, amount: true, status: true, purpose: true, referenceType: true, referenceId: true, createdAt: true, wallet: { select: { guardUserId: true, user: { select: { fullName: true } } } } } });
+  const rows = await db.associateWalletTransaction.findMany({ where, skip, take, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true, transactionType: true, amount: true, status: true, purpose: true, referenceType: true, referenceId: true, createdAt: true, wallet: { select: { guardUserId: true, user: { select: { fullName: true, guardProfile: { select: { employeeId: true } } } } } } } });
   const sumType = (type: string) => money(groups.filter(g => g.transactionType === type && g.status === 'completed').reduce((sum, g) => sum.add(g._sum.amount ?? 0), new Prisma.Decimal(0)));
   return { total, basis: 'associate_wallet_transactions.created_at (IST)',
     warnings: [{ code: 'RESERVES_SEPARATE', section: 'statement', message: 'Reserve and release entries are shown separately from credits and final debits. Recorded earnings credits do not prove bank payout. Historical opening/closing balances are unavailable because the ledger has no recorded balance-after chain. Legacy payments are not synchronised by reports.' }],
-    columns: col(['created_at', 'Entry date'], ['associate', 'Associate'], ['type', 'Movement type'], ['amount', 'Amount (GC)'], ['status', 'Status'], ['reference_type', 'Reference type'], ['reference_id', 'Reference ID'], ['purpose', 'Purpose'], ['id', 'Movement ID']),
-    items: rows.map(r => ({ id: r.id, created_at: iso(r.createdAt), associate: r.wallet.user.fullName, type: r.transactionType, amount: money(r.amount), status: r.status, reference_type: r.referenceType, reference_id: r.referenceId, purpose: r.purpose })),
+    columns: col(['created_at', 'Entry date'], ['employee_id', 'Employee ID'], ['associate', 'Associate'], ['type', 'Movement type'], ['amount', 'Amount (GC)'], ['status', 'Status'], ['reference_type', 'Reference type'], ['reference_id', 'Reference ID'], ['purpose', 'Purpose'], ['id', 'Movement ID']),
+    items: rows.map(r => ({ id: r.id, created_at: iso(r.createdAt), employee_id: r.wallet.user.guardProfile?.employeeId ?? null, associate: r.wallet.user.fullName, type: r.transactionType, amount: money(r.amount), status: r.status, reference_type: r.referenceType, reference_id: r.referenceId, purpose: r.purpose })),
     summary: { movements: total, total_completed_credits: sumType('credit'), total_completed_debits: sumType('debit'), total_reserve_entries: sumType('reserve'), total_release_entries: sumType('release'), opening_balance: null, closing_balance: null,
       breakdown: Object.fromEntries(groups.map(g => [`${g.transactionType} / ${g.status} / ${g.referenceType ?? 'unknown'}`, { count: g._count._all, amount: money(g._sum.amount) }])) },
   };

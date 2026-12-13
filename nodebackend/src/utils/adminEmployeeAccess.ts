@@ -83,6 +83,7 @@ export function adminEmployeeModules(path: string, method: string): GranviaEmplo
     if (method === 'GET' && /^\/reports\/counts\/?$/.test(normalizedPath)) return ['platform.dashboard', 'platform.reports'];
     return ['platform.reports'];
   }
+  if (resource === 'dashboard' && method === 'GET' && /^\/dashboard\/overview\/?$/.test(normalizedPath)) return ['platform.dashboard'];
   if (resource === 'employee-role-modules' || resource === 'employee-roles' || resource === 'employees') return ['platform.access'];
   if (resource === 'applications') return ['platform.jobs', 'platform.hiring'];
   if (resource === 'lwf-effective' || resource === 'lwf-policy-preview') return ['platform.jobs', 'platform.lwf'];

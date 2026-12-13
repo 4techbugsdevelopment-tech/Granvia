@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { HttpError } from '../utils/http';
 import { policySnapshot, resolveLwfPolicy } from './lwfService';
-import { assertPayrollPeriodClosed, payrollPeriodFrequency } from './paymentFrequency';
+import { assertCustomPeriodAligned, assertPayrollPeriodClosed, payrollPeriodFrequency } from './paymentFrequency';
 
 const zero = () => new Prisma.Decimal(0);
 const round = (value: Prisma.Decimal) => value.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
@@ -16,17 +16,17 @@ export async function createPayrollPreview(tx: Prisma.TransactionClient, input: 
     if (existing.employerUserId !== input.employerUserId) throw new HttpError(409, 'Idempotency key is already used by another employer.');
     return existing;
   }
-  if (!input.fullPeriodConfirmed) throw new HttpError(422, 'Salary proration is not configured. Confirm a full Weekly or Monthly payroll period before processing it.');
+  if (!input.fullPeriodConfirmed) throw new HttpError(422, 'Salary proration is not configured. Confirm a full Weekly, Monthly or Custom payroll period before processing it.');
   const period = await tx.payrollPeriod.findFirst({ where: { id: input.periodId, employerUserId: input.employerUserId } });
   if (!period) throw new HttpError(404, 'Payroll period not found.');
   if (period.status !== 'open') throw new HttpError(409, 'This payroll period is closed.');
-  const paymentFrequency = payrollPeriodFrequency(period.periodStart, period.periodEnd);
+  const paymentFrequency = payrollPeriodFrequency(period.periodStart, period.periodEnd, period.paymentFrequency, period.customDurationDays);
   assertPayrollPeriodClosed(period.periodEnd);
   const applications = await tx.jobApplication.findMany({
     where: {
       employerUserId: input.employerUserId,
       status: 'hired',
-      ...(input.applicationIds?.length ? { id: { in: input.applicationIds } } : { job: { paymentType: paymentFrequency } }),
+      ...(input.applicationIds?.length ? { id: { in: input.applicationIds } } : { job: { paymentType: paymentFrequency, ...(paymentFrequency === 'Custom' ? { customPaymentDays: period.customDurationDays } : {}) } }),
     },
     include: {
       job: {
@@ -42,7 +42,14 @@ export async function createPayrollPreview(tx: Prisma.TransactionClient, input: 
   if (!applications.length) throw new HttpError(422, `No hired Associates with ${paymentFrequency} jobs are available for this full-period payroll preview.`);
   const wrongFrequency = applications.find(application => String(application.job.paymentType ?? '').trim().toLowerCase() !== paymentFrequency.toLowerCase());
   if (wrongFrequency) throw new HttpError(422, `Application ${wrongFrequency.id} belongs to a ${wrongFrequency.job.paymentType ?? 'missing-frequency'} job and cannot be included in a ${paymentFrequency} payroll period.`);
-  const missing = applications.find(application => !application.job.salaryStructure);
+  if (paymentFrequency === 'Custom') {
+    for (const application of applications) {
+      if (application.job.customPaymentDays !== period.customDurationDays) throw new HttpError(422, `Application ${application.id} has a different Custom payment duration.`);
+      assertCustomPeriodAligned(period.periodStart, period.periodEnd, application.job.startDate, application.job.customPaymentDays);
+      if (!application.job.salaryAmount || application.job.salaryAmount.lessThanOrEqualTo(0)) throw new HttpError(422, `Application ${application.id} does not have a positive full Custom-period salary amount.`);
+    }
+  }
+  const missing = applications.find(application => paymentFrequency !== 'Custom' && !application.job.salaryStructure);
   if (missing) throw new HttpError(422, `Application ${missing.id} does not have an approved ${paymentFrequency.toLowerCase()} salary structure.`);
   const existingPeriodResult = await tx.payrollResult.findFirst({
     where: {
@@ -55,7 +62,7 @@ export async function createPayrollPreview(tx: Prisma.TransactionClient, input: 
   const run = await tx.payrollRun.create({ data: { periodId: period.id, employerUserId: input.employerUserId, runType: 'regular', status: 'draft', idempotencyKey: input.idempotencyKey, createdByUserId: input.actorUserId } });
   for (const application of applications) {
     const job = application.job;
-    const structure = job.salaryStructure!;
+    const structure = job.salaryStructure;
     const attendance = await tx.attendanceRecord.findMany({
       where: { employerUserId: input.employerUserId, guardUserId: application.guardUserId, jobId: job.id, status: 'approved', attendanceDate: { gte: period.periodStart, lte: period.periodEnd } },
       select: { id: true, attendanceDate: true, totalHours: true, status: true }, orderBy: { attendanceDate: 'asc' },
@@ -69,13 +76,17 @@ export async function createPayrollPreview(tx: Prisma.TransactionClient, input: 
         throw new HttpError(409, `Application ${application.id} has attendance in this period that was already settled separately. Resolve the existing payment before creating a ${paymentFrequency.toLowerCase()} payroll payout.`);
       }
     }
-    const baseComponents = structure.components.filter(component => component.enabled && !LWF_CODES.has(component.code.toUpperCase()));
-    const gross = sum(baseComponents.filter(component => component.category === 'earning').map(component => component.monthlyAmount));
+    const baseComponents = structure?.components.filter(component => component.enabled && !LWF_CODES.has(component.code.toUpperCase())) ?? [];
+    const gross = paymentFrequency === 'Custom'
+      ? round(new Prisma.Decimal(job.salaryAmount ?? 0))
+      : sum(baseComponents.filter(component => component.category === 'earning').map(component => component.monthlyAmount));
     const stateText = job.site?.state ?? job.company?.state ?? null;
     const resolution: any = paymentFrequency === 'Monthly'
       ? await resolveLwfPolicy(tx, { stateText, establishmentType: job.company?.businessType, effectiveDate: period.periodEnd, grossAmount: gross, employeeCategory: job.guardType ?? job.category })
-      : { status: 'not_applicable', reason: 'weekly_payment_frequency', state: null, policy: null, isTriggerPeriod: false, contributionPeriodKey: null };
-    const lines = baseComponents.map(component => ({ code: component.code, name: component.name, category: component.category, amount: component.monthlyAmount, sourceType: 'salary_structure', sourceId: structure.id, metadata: JSON.stringify({ calculation_type: component.calculationType, statutory_code: component.statutoryCode }) }));
+      : { status: 'not_applicable', reason: `${paymentFrequency.toLowerCase()}_payment_frequency`, state: null, policy: null, isTriggerPeriod: false, contributionPeriodKey: null };
+    const lines: Array<{ code: string; name: string; category: string; amount: Prisma.Decimal; sourceType: string; sourceId: string | null; metadata: string }> = paymentFrequency === 'Custom'
+      ? [{ code: 'CUSTOM_PERIOD_SALARY', name: `${job.customPaymentDays}-day configured salary`, category: 'earning', amount: gross, sourceType: 'job_salary', sourceId: job.id, metadata: JSON.stringify({ custom_duration_days: job.customPaymentDays, commencement_date: job.startDate, proration: 'not_applied' }) }]
+      : baseComponents.map(component => ({ code: component.code, name: component.name, category: component.category, amount: component.monthlyAmount, sourceType: 'salary_structure', sourceId: structure!.id, metadata: JSON.stringify({ calculation_type: component.calculationType, statutory_code: component.statutoryCode }) }));
     if (resolution.status === 'applied' && resolution.policy && resolution.isTriggerPeriod) {
       lines.push({ code: 'EMPLOYEE_LWF', name: 'Employee Labour Welfare Fund (LWF)', category: 'deduction', amount: resolution.policy.employeeAmount, sourceType: 'lwf_policy', sourceId: resolution.policy.id, metadata: JSON.stringify({ contribution_period_key: resolution.contributionPeriodKey }) });
       lines.push({ code: 'EMPLOYER_LWF', name: 'Employer Labour Welfare Fund (LWF)', category: 'employer_contribution', amount: resolution.policy.employerAmount, sourceType: 'lwf_policy', sourceId: resolution.policy.id, metadata: JSON.stringify({ contribution_period_key: resolution.contributionPeriodKey }) });
@@ -85,9 +96,10 @@ export async function createPayrollPreview(tx: Prisma.TransactionClient, input: 
     const net = round(gross.sub(deductions));
     if (net.isNegative()) throw new HttpError(422, `Payroll deductions exceed gross salary for application ${application.id}.`);
     const blocked = paymentFrequency === 'Monthly' && (resolution.status === 'not_configured' || resolution.status === 'ambiguous');
-    const salarySnapshot = { structure_id: structure.id, calculation_version: structure.calculationVersion, payment_frequency: paymentFrequency, full_period_confirmed: true, proration: 'not_applied', lwf_resolution_status: resolution.status, lwf_resolution_reason: resolution.reason };
+    const salarySnapshot = { structure_id: structure?.id ?? null, calculation_version: structure?.calculationVersion ?? null, configured_job_amount: job.salaryAmount, custom_duration_days: job.customPaymentDays, commencement_date: job.startDate, payment_frequency: paymentFrequency, full_period_confirmed: true, proration: 'not_applied', lwf_resolution_status: resolution.status, lwf_resolution_reason: resolution.reason };
     const result = await tx.payrollResult.create({ data: {
       runId: run.id, applicationId: application.id, guardUserId: application.guardUserId, jobId: job.id,
+      regularPeriodKey: `${period.id}:${application.id}`,
       stateId: resolution.state?.id ?? null, lwfPolicyVersionId: resolution.policy?.id ?? null, lwfContributionPeriodKey: resolution.contributionPeriodKey,
       payableDays: attendance.length, attendanceSnapshot: JSON.stringify(attendance), salarySnapshot: JSON.stringify(salarySnapshot),
       policySnapshot: resolution.policy ? JSON.stringify(policySnapshot(resolution.policy, resolution.state)) : JSON.stringify({ status: resolution.status, reason: resolution.reason, state: resolution.state }),

@@ -5,12 +5,14 @@ import { prisma } from '../prisma';
 import { createAdjustmentRun, approvePayrollRun, createPayrollPreview, finalizePayrollRun } from '../services/payrollService';
 import { HttpError } from '../utils/http';
 import { snakeKeys } from '../utils/serialize';
-import { payrollPeriodFrequency } from '../services/paymentFrequency';
+import { assertCustomPeriodAligned, payrollPeriodFrequency } from '../services/paymentFrequency';
 import { debitEmployerWalletForPayment } from './walletController';
 
 const dateOnly = z.coerce.date();
-const periodSchema = z.object({ label: z.string().trim().min(2).max(120), period_start: dateOnly, period_end: dateOnly, payment_frequency: z.enum(['Weekly', 'Monthly']) }).strict().superRefine((value, context) => {
+const periodSchema = z.object({ label: z.string().trim().min(2).max(120), period_start: dateOnly, period_end: dateOnly, payment_frequency: z.enum(['Weekly', 'Monthly', 'Custom']), custom_duration_days: z.coerce.number().int().min(1).max(366).nullish() }).strict().superRefine((value, context) => {
   if (value.period_end < value.period_start) context.addIssue({ code: z.ZodIssueCode.custom, path: ['period_end'], message: 'Period end cannot be before period start.' });
+  if (value.payment_frequency === 'Custom' && value.custom_duration_days == null) context.addIssue({ code: z.ZodIssueCode.custom, path: ['custom_duration_days'], message: 'Enter the configured Custom duration.' });
+  if (value.payment_frequency !== 'Custom' && value.custom_duration_days != null) context.addIssue({ code: z.ZodIssueCode.custom, path: ['custom_duration_days'], message: 'Custom duration is only valid for Custom payroll.' });
 });
 const previewSchema = z.object({ period_id: z.string().uuid(), idempotency_key: z.string().trim().min(8).max(120), application_ids: z.array(z.string().uuid()).max(500).optional(), full_period_confirmed: z.literal(true) }).strict();
 const reasonSchema = z.object({ reason: z.string().trim().min(5).max(1000) }).strict();
@@ -24,8 +26,8 @@ function actorEmployer(req: Request) {
   return req.user!.id;
 }
 
-function listedPeriodFrequency(periodStart: Date, periodEnd: Date) {
-  try { return payrollPeriodFrequency(periodStart, periodEnd); }
+function listedPeriodFrequency(periodStart: Date, periodEnd: Date, paymentFrequency?: string | null, customDurationDays?: number | null) {
+  try { return payrollPeriodFrequency(periodStart, periodEnd, paymentFrequency, customDurationDays); }
   catch { return 'Review required'; }
 }
 
@@ -34,18 +36,18 @@ const runInclude = { period: true, results: { include: { lines: { orderBy: [{ ca
 export async function periods(req: Request, res: Response) {
   const employerUserId = actorEmployer(req);
   const rows = await prisma.payrollPeriod.findMany({ where: { employerUserId }, include: { runs: { select: { id: true, status: true, runType: true, createdAt: true } } }, orderBy: { periodStart: 'desc' } });
-  return res.json(rows.map(row => ({ ...snakeKeys(row), payment_frequency: listedPeriodFrequency(row.periodStart, row.periodEnd) })));
+  return res.json(rows.map(row => ({ ...snakeKeys(row), payment_frequency: listedPeriodFrequency(row.periodStart, row.periodEnd, row.paymentFrequency, row.customDurationDays) })));
 }
 
 export async function createPeriod(req: Request, res: Response) {
   const employerUserId = actorEmployer(req);
   const data = periodSchema.parse(req.body);
-  const inferredFrequency = payrollPeriodFrequency(data.period_start, data.period_end);
+  const inferredFrequency = payrollPeriodFrequency(data.period_start, data.period_end, data.payment_frequency, data.custom_duration_days);
   if (inferredFrequency !== data.payment_frequency) throw new HttpError(422, `${data.payment_frequency} payroll dates do not form a complete ${data.payment_frequency.toLowerCase()} period.`);
   const overlaps = await prisma.payrollPeriod.findMany({ where: { employerUserId, periodStart: { lte: data.period_end }, periodEnd: { gte: data.period_start } } });
-  const sameFrequencyOverlap = overlaps.find(row => listedPeriodFrequency(row.periodStart, row.periodEnd) === inferredFrequency);
+  const sameFrequencyOverlap = overlaps.find(row => listedPeriodFrequency(row.periodStart, row.periodEnd, row.paymentFrequency, row.customDurationDays) === inferredFrequency);
   if (sameFrequencyOverlap) throw new HttpError(409, `This ${inferredFrequency.toLowerCase()} payroll period overlaps an existing ${inferredFrequency.toLowerCase()} period.`);
-  const row = await prisma.payrollPeriod.create({ data: { employerUserId, label: data.label, periodStart: data.period_start, periodEnd: data.period_end, createdByUserId: req.user!.id } });
+  const row = await prisma.payrollPeriod.create({ data: { employerUserId, label: data.label, periodStart: data.period_start, periodEnd: data.period_end, paymentFrequency: inferredFrequency, customDurationDays: data.custom_duration_days ?? null, createdByUserId: req.user!.id } });
   return res.status(201).json({ ...snakeKeys(row), payment_frequency: inferredFrequency });
 }
 
@@ -65,8 +67,13 @@ export async function showRun(req: Request, res: Response) {
 export async function preview(req: Request, res: Response) {
   const employerUserId = actorEmployer(req);
   const data = previewSchema.parse(req.body);
-  const row = await prisma.$transaction(tx => createPayrollPreview(tx, { periodId: data.period_id, employerUserId, actorUserId: req.user!.id, idempotencyKey: data.idempotency_key, applicationIds: data.application_ids, fullPeriodConfirmed: data.full_period_confirmed }), { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10000, timeout: 30000 });
-  return res.status(201).json(snakeKeys(row));
+  try {
+    const row = await prisma.$transaction(tx => createPayrollPreview(tx, { periodId: data.period_id, employerUserId, actorUserId: req.user!.id, idempotencyKey: data.idempotency_key, applicationIds: data.application_ids, fullPeriodConfirmed: data.full_period_confirmed }), { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10000, timeout: 30000 });
+    return res.status(201).json(snakeKeys(row));
+  } catch (cause) {
+    if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === 'P2002') throw new HttpError(409, 'A payroll preview or result already exists for this period. Refresh and continue the existing run.');
+    throw cause;
+  }
 }
 
 export async function approve(req: Request, res: Response) {
@@ -96,12 +103,20 @@ export async function reversal(req: Request, res: Response) {
 }
 
 const payslipInclude = { run: { include: { period: true } }, lines: { orderBy: [{ category: 'asc' as const }, { code: 'asc' as const }] }, payment: true, job: { select: { id: true, title: true } } };
+async function withPayslipEmployeeIds<T extends { guardUserId: string }>(rows: T[]) {
+  const guardIds = [...new Set(rows.map(row => row.guardUserId))];
+  const profiles = guardIds.length
+    ? await prisma.guardProfile.findMany({ where: { userId: { in: guardIds } }, select: { userId: true, employeeId: true } })
+    : [];
+  const employeeIds = new Map(profiles.map(profile => [profile.userId, profile.employeeId]));
+  return rows.map(row => ({ ...row, employeeId: employeeIds.get(row.guardUserId) ?? null }));
+}
 export async function payslips(req: Request, res: Response) {
   const guardUserId = req.user!.role === 'guard' ? req.user!.id : typeof req.query.guard_id === 'string' ? req.query.guard_id : undefined;
   const employerUserId = req.user!.role === 'employer' ? req.user!.id : undefined;
   if (!guardUserId && !employerUserId) throw new HttpError(403, 'Payslip scope is required.');
   const rows = await prisma.payrollResult.findMany({ where: { status: 'finalized', ...(guardUserId ? { guardUserId } : {}), ...(employerUserId ? { run: { employerUserId } } : {}) }, include: payslipInclude, orderBy: { createdAt: 'desc' } });
-  return res.json(snakeKeys(rows));
+  return res.json(snakeKeys(await withPayslipEmployeeIds(rows)));
 }
 
 export async function payslip(req: Request, res: Response) {
@@ -109,7 +124,7 @@ export async function payslip(req: Request, res: Response) {
   if (!row || row.status !== 'finalized') throw new HttpError(404, 'Finalized payslip not found.');
   const allowed = req.user!.role === 'guard' ? row.guardUserId === req.user!.id : req.user!.role === 'employer' ? row.run.employerUserId === req.user!.id : false;
   if (!allowed) throw new HttpError(403, 'Forbidden.');
-  return res.json(snakeKeys(row));
+  return res.json(snakeKeys((await withPayslipEmployeeIds([row]))[0]));
 }
 
 const paymentCreateSchema = z.object({ idempotency_key: z.string().trim().min(8).max(120), payment_method: z.string().trim().max(80).nullish() }).strict();
@@ -122,13 +137,17 @@ export async function createPayment(req: Request, res: Response) {
       if (byKey.employerUserId !== employerUserId || byKey.payrollResultId !== req.params.result) throw new HttpError(409, 'Idempotency key is already used by another payroll payout.');
       return { row: byKey, created: false };
     }
-    const result = await tx.payrollResult.findFirst({ where: { id: req.params.result, status: 'finalized', run: { employerUserId } }, include: { payment: true, job: { select: { id: true, title: true, paymentType: true } }, run: { include: { period: true } } } });
+    const result = await tx.payrollResult.findFirst({ where: { id: req.params.result, status: 'finalized', run: { employerUserId } }, include: { payment: true, job: { select: { id: true, title: true, paymentType: true, customPaymentDays: true, startDate: true } }, run: { include: { period: true } } } });
     if (!result) throw new HttpError(404, 'Finalized payroll result not found.');
     if (result.netPayable.lessThanOrEqualTo(0)) throw new HttpError(422, 'Only a positive finalized payroll amount can be paid from the Employer wallet.');
     if (result.payment) return { row: result.payment, created: false };
     const configuredFrequency = String(result.job.paymentType ?? '').trim().toLowerCase();
-    const periodFrequency = payrollPeriodFrequency(result.run.period.periodStart, result.run.period.periodEnd);
+    const periodFrequency = payrollPeriodFrequency(result.run.period.periodStart, result.run.period.periodEnd, result.run.period.paymentFrequency, result.run.period.customDurationDays);
     if (configuredFrequency !== periodFrequency.toLowerCase()) throw new HttpError(409, `This ${periodFrequency} payroll period does not match the job's ${result.job.paymentType ?? 'missing'} payment frequency.`);
+    if (periodFrequency === 'Custom') {
+      if (result.job.customPaymentDays !== result.run.period.customDurationDays) throw new HttpError(409, 'This Custom payroll duration does not match the job configuration.');
+      assertCustomPeriodAligned(result.run.period.periodStart, result.run.period.periodEnd, result.job.startDate, result.job.customPaymentDays);
+    }
 
     const payment = await tx.payrollPayment.create({ data: {
       payrollResultId: result.id, employerUserId, guardUserId: result.guardUserId, amount: result.netPayable,

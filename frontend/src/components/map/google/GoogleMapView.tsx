@@ -67,13 +67,24 @@ export default function GoogleMapView({ center, zoom = 12, markers = [], radiusK
       overlaysRef.current.push(mapMarker);
     });
 
+    if (!routeTo && markers.length) {
+      if (markers.length === 1) {
+        map.panTo(markers[0].position);
+        map.setZoom(Math.max(zoom, 13));
+      } else {
+        const bounds = new maps.LatLngBounds();
+        markers.forEach(marker => bounds.extend(marker.position));
+        map.fitBounds(bounds, 52);
+      }
+    }
+
     if (routeTo && guardPosition) void fetchRoute(guardPosition, routeTo).then((route) => {
       if (!mapRef.current || !window.google?.maps) return;
       const path = new window.google.maps.Polyline({ path: route, map, strokeColor: '#1d4ed8', strokeOpacity: 0.9, strokeWeight: 4 });
       overlaysRef.current.push(path);
       const bounds = new window.google.maps.LatLngBounds(); route.forEach((point) => bounds.extend(point)); map.fitBounds(bounds, 52);
     });
-  }, [markers, radiusKm, guardPosition, routeTo, onMarkerClick]);
+  }, [markers, radiusKm, guardPosition, routeTo, onMarkerClick, zoom]);
 
   return <div ref={containerRef} className={className} style={{ height: '100%', width: '100%', borderRadius: 'inherit', position: 'relative', zIndex: 0, isolation: 'isolate', ...style }}>{error && <div className="flex h-full items-center justify-center bg-gray-50 p-4 text-center text-xs text-red-700">{error}</div>}</div>;
 }

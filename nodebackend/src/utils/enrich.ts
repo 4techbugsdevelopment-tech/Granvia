@@ -9,6 +9,7 @@ import { parseJsonField } from './serialize';
 function guardProfileSubset(p: {
   id: string;
   userId: string;
+  employeeId: string;
   fullName: string | null;
   mobile: string | null;
   gender: string | null;
@@ -24,11 +25,15 @@ function guardProfileSubset(p: {
   policeVerificationStatus: string;
   verificationStatus: string;
   aadhaarStatus: string;
+  avatarUrl: string | null;
+  user?: { profileType: string | null } | null;
 }) {
   return {
     id: p.id,
+    employee_id: p.employeeId,
     user_id: p.userId,
     full_name: p.fullName,
+    designation: p.user?.profileType ?? null,
     mobile: p.mobile,
     gender: p.gender,
     dob: p.dob,
@@ -43,6 +48,7 @@ function guardProfileSubset(p: {
     police_verification_status: p.policeVerificationStatus,
     verification_status: p.verificationStatus,
     aadhaar_status: p.aadhaarStatus,
+    avatar_url: p.avatarUrl,
   };
 }
 
@@ -58,6 +64,7 @@ export async function attachGuardProfiles<T extends { guard_user_id?: string | n
         select: {
           id: true,
           userId: true,
+          employeeId: true,
           fullName: true,
           mobile: true,
           gender: true,
@@ -73,6 +80,8 @@ export async function attachGuardProfiles<T extends { guard_user_id?: string | n
           policeVerificationStatus: true,
           verificationStatus: true,
           aadhaarStatus: true,
+          avatarUrl: true,
+          user: { select: { profileType: true } },
         },
       })
     : [];
@@ -83,4 +92,56 @@ export async function attachGuardProfiles<T extends { guard_user_id?: string | n
     ...r,
     guard_profile: r.guard_user_id ? map.get(r.guard_user_id) ?? null : null,
   }));
+}
+
+type AttendanceAllocationRow = {
+  site_id?: string | null;
+  job_id?: string | null;
+  job?: {
+    id?: string;
+    title?: string | null;
+    category?: string | null;
+    guard_type?: string | null;
+    shift_type?: string | null;
+    duty_hours?: string | null;
+    start_date?: string | Date | null;
+    site?: { id?: string; site_name?: string | null } | null;
+    company?: { id?: string; company_name?: string | null } | null;
+  } | null;
+};
+
+/**
+ * Adds the allocation represented by the attendance row itself. The direct
+ * attendance site_id wins over the job's current site so historical rows do
+ * not silently move when a job is later reassigned.
+ */
+export async function attachAttendanceAllocations<T extends Record<string, unknown>>(rows: T[]) {
+  const allocationRows = rows as Array<T & AttendanceAllocationRow>;
+  const siteIds = [...new Set(allocationRows.map(row => row.site_id).filter(Boolean))] as string[];
+  const sites = siteIds.length
+    ? await prisma.companySite.findMany({
+        where: { id: { in: siteIds } },
+        select: { id: true, siteName: true, companyId: true },
+      })
+    : [];
+  const siteById = new Map(sites.map(site => [site.id, site]));
+
+  return allocationRows.map(row => {
+    const exactSite = row.site_id ? siteById.get(row.site_id) : null;
+    const job = row.job;
+    return {
+      ...row,
+      allocation: {
+        job_id: row.job_id ?? job?.id ?? null,
+        job_title: job?.title ?? null,
+        designation: job?.guard_type ?? job?.category ?? job?.title ?? null,
+        company_name: job?.company?.company_name ?? null,
+        site_id: row.site_id ?? job?.site?.id ?? null,
+        site_name: exactSite?.siteName ?? job?.site?.site_name ?? null,
+        employment_start_date: job?.start_date ?? null,
+        shift_type: job?.shift_type ?? null,
+        duty_hours: job?.duty_hours ?? null,
+      },
+    };
+  });
 }

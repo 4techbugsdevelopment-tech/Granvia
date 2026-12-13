@@ -7,6 +7,7 @@ import { snakeKeys, serializeOut, toPrismaData, parseJsonField } from '../utils/
 import { moneySchema } from '../utils/validation';
 import { salaryStructureInclude, salaryStructureInputSchema, saveJobSalaryStructure } from '../services/salaryStructureService';
 import { assessAndSnapshotJobMinimumWage } from '../services/minimumWageService';
+import { HIRED_APPLICATION_STATUSES } from '../services/jobOfferWorkflow';
 
 const OUT_JSON = ['required_skills', 'language_requirements'];
 
@@ -36,6 +37,7 @@ const jobFields = {
   salary_amount: moneySchema('Salary amount').nullish(),
   salary_structure: salaryStructureInputSchema.optional(),
   payment_type: z.string().nullish(),
+  custom_payment_days: z.coerce.number().int().min(1).max(366).nullish(),
   duty_hours: z.string().nullish(),
   shift_type: z.string().nullish(),
   start_date: z.coerce.date().nullish(),
@@ -54,13 +56,23 @@ const jobFields = {
 const createSchema = z.object({ company_id: z.string().uuid(), title: z.string(), ...jobFields }).superRefine((data, context) => {
   if (data.salary_amount == null && data.salary_structure == null) context.addIssue({ code: z.ZodIssueCode.custom, path: ['salary_structure'], message: 'Enter a salary structure.' });
   if (data.salary_structure != null && !['Monthly', 'Weekly', 'Daily'].includes(String(data.payment_type))) context.addIssue({ code: z.ZodIssueCode.custom, path: ['payment_type'], message: 'Salary structures require a Monthly, Weekly or Daily payment type.' });
+  if (data.payment_type === 'Custom' && data.custom_payment_days == null) context.addIssue({ code: z.ZodIssueCode.custom, path: ['custom_payment_days'], message: 'Enter the Custom payout duration.' });
+  if (data.payment_type === 'Custom' && data.start_date == null) context.addIssue({ code: z.ZodIssueCode.custom, path: ['start_date'], message: 'Custom-duration jobs require a commencement date.' });
+  if (data.payment_type === 'Custom' && data.salary_structure != null) context.addIssue({ code: z.ZodIssueCode.custom, path: ['salary_structure'], message: 'Custom-duration jobs use the configured full-period salary amount; salary-structure proration is not approved.' });
+  if (data.payment_type !== 'Custom' && data.custom_payment_days != null) context.addIssue({ code: z.ZodIssueCode.custom, path: ['custom_payment_days'], message: 'Custom payment days are only valid for Custom jobs.' });
 });
 const updateSchema = z.object({ company_id: z.string().uuid(), title: z.string(), ...jobFields }).partial();
 
 const companySelect = { company: { select: { id: true, companyName: true } } };
 const siteSelect = { site: { select: { id: true, siteName: true, city: true, state: true } } };
 const minimumWageInclude = { minimumWageSnapshots: { where: { isCurrent: true }, orderBy: { checkedAt: 'desc' as const }, take: 1 } };
-const employerJobInclude = { ...companySelect, ...siteSelect, ...salaryStructureInclude, ...minimumWageInclude };
+const employerJobInclude = {
+  ...companySelect,
+  ...siteSelect,
+  ...salaryStructureInclude,
+  ...minimumWageInclude,
+  _count: { select: { applications: { where: { status: { in: [...HIRED_APPLICATION_STATUSES] } } } } },
+};
 const MIN_EMPLOYER_DEPOSIT_BALANCE = 10000;
 
 async function assertActiveAssociateType(code: string) {
@@ -128,6 +140,12 @@ export async function update(req: Request, res: Response) {
   if (data.guard_type !== undefined) await assertActiveAssociateType(data.guard_type);
   if (data.salary_structure && !['Monthly', 'Weekly', 'Daily'].includes(String(data.payment_type ?? job.paymentType))) throw new HttpError(422, 'Salary structures require a Monthly, Weekly or Daily payment type.');
   if (job.salaryStructure && data.payment_type !== undefined && !['Monthly', 'Weekly', 'Daily'].includes(String(data.payment_type))) throw new HttpError(422, 'A structured salary must use Monthly, Weekly or Daily payment type.');
+  const nextPaymentType = data.payment_type ?? job.paymentType;
+  const nextCustomDays = data.custom_payment_days !== undefined ? data.custom_payment_days : job.customPaymentDays;
+  const nextStartDate = data.start_date !== undefined ? data.start_date : job.startDate;
+  if (nextPaymentType === 'Custom' && (!nextCustomDays || !nextStartDate)) throw new HttpError(422, 'Custom-duration jobs require a commencement date and 1 to 366 configured payment days.');
+  if (nextPaymentType === 'Custom' && (data.salary_structure || job.salaryStructure)) throw new HttpError(422, 'Custom-duration jobs use the configured full-period salary amount and cannot reuse a salary structure without an approved calculation policy.');
+  if (nextPaymentType !== 'Custom' && nextCustomDays != null) throw new HttpError(422, 'Clear Custom payment days when selecting another payment type.');
   const { salary_structure, salary_amount, ...jobData } = data;
   if (job.salaryStructure && salary_amount != null && !new Prisma.Decimal(salary_amount).equals(job.salaryAmount ?? 0)) throw new HttpError(422, 'This job uses a salary structure. Update the structure instead of the legacy salary amount.');
   const updated = await prisma.$transaction(async tx => {
@@ -274,6 +292,12 @@ export async function adminUpdate(req: Request, res: Response) {
   if (data.guard_type !== undefined) await assertActiveAssociateType(data.guard_type);
   if (data.salary_structure && !['Monthly', 'Weekly', 'Daily'].includes(String(data.payment_type ?? job.paymentType))) throw new HttpError(422, 'Salary structures require a Monthly, Weekly or Daily payment type.');
   if (job.salaryStructure && data.payment_type !== undefined && !['Monthly', 'Weekly', 'Daily'].includes(String(data.payment_type))) throw new HttpError(422, 'A structured salary must use Monthly, Weekly or Daily payment type.');
+  const nextPaymentType = data.payment_type ?? job.paymentType;
+  const nextCustomDays = data.custom_payment_days !== undefined ? data.custom_payment_days : job.customPaymentDays;
+  const nextStartDate = data.start_date !== undefined ? data.start_date : job.startDate;
+  if (nextPaymentType === 'Custom' && (!nextCustomDays || !nextStartDate)) throw new HttpError(422, 'Custom-duration jobs require a commencement date and 1 to 366 configured payment days.');
+  if (nextPaymentType === 'Custom' && (data.salary_structure || job.salaryStructure)) throw new HttpError(422, 'Custom-duration jobs use the configured full-period salary amount and cannot reuse a salary structure without an approved calculation policy.');
+  if (nextPaymentType !== 'Custom' && nextCustomDays != null) throw new HttpError(422, 'Clear Custom payment days when selecting another payment type.');
   let employerUserId: string | undefined;
 
   if (data.company_id || data.site_id) {

@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Briefcase, MapPin, Clock, CheckCircle, XCircle, Loader, AlertCircle, X, Map as MapIcon, ChevronRight } from 'lucide-react';
 import { listMyApplications, listMyJobOffers, updateMyJobOffer, requestJobLeave } from '../../services/applicationService';
 import JobRadiusMap from '../../components/map/JobRadiusMap';
+import { listMyInterviewRequests, respondToInterviewRequest } from '../../services/hiringService';
 
 const STATUS_CONFIG: Record<string, { icon: JSX.Element; color: string; bg: string; label: string }> = {
   applied: { icon: <Loader size={14} />, color: '#854d0e', bg: '#fef9c3', label: 'Applied' },
@@ -31,6 +32,7 @@ const FALLBACK_STATUS = { icon: <Loader size={14} />, color: '#64748b', bg: '#f1
 export default function ApplicationsScreen() {
   const [apps, setApps] = useState<any[]>([]);
   const [offers, setOffers] = useState<any[]>([]);
+  const [interviews, setInterviews] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedApp, setSelectedApp] = useState<any | null>(null);
@@ -39,22 +41,25 @@ export default function ApplicationsScreen() {
   const [leaveReason, setLeaveReason] = useState('');
   const [savingLeave, setSavingLeave] = useState(false);
   const [respondingOffer, setRespondingOffer] = useState<string | null>(null);
+  const [respondingInterview, setRespondingInterview] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([listMyApplications(), listMyJobOffers()])
-      .then(([applications, jobOffers]) => {
+    Promise.all([listMyApplications(), listMyJobOffers(), listMyInterviewRequests()])
+      .then(([applications, jobOffers, interviewRows]) => {
         setApps(applications ?? []);
         setOffers(jobOffers ?? []);
+        setInterviews(interviewRows ?? []);
       })
       .catch(e => setError(e?.response?.data?.message || e.message))
       .finally(() => setLoading(false));
   }, []);
 
   const refresh = async () => {
-    const [applications, jobOffers] = await Promise.all([listMyApplications(), listMyJobOffers()]);
+    const [applications, jobOffers, interviewRows] = await Promise.all([listMyApplications(), listMyJobOffers(), listMyInterviewRequests()]);
     setApps(applications ?? []);
     setOffers(jobOffers ?? []);
+    setInterviews(interviewRows ?? []);
   };
 
   useHiringRefresh(refresh);
@@ -72,6 +77,16 @@ export default function ApplicationsScreen() {
       setError(e?.response?.data?.message || e.message);
     }
     finally { setRespondingOffer(null); }
+  };
+
+  const respondToInterview = async (id: string, status: 'accepted' | 'rejected') => {
+    if (respondingInterview) return;
+    setRespondingInterview(id);
+    setError(null);
+    setSuccess(null);
+    try { await respondToInterviewRequest(id, status); await refresh(); setSuccess(`Interview request ${status}.`); }
+    catch (cause: any) { setError(cause?.response?.data?.message || cause.message); }
+    finally { setRespondingInterview(null); }
   };
 
   const submitLeaveRequest = async () => {
@@ -141,6 +156,73 @@ export default function ApplicationsScreen() {
       {success && <div role="status" className="mx-4 mt-3 rounded-xl bg-green-50 p-3 text-sm text-green-800">{success}</div>}
 
       <div className="px-4 mt-4 space-y-2.5">
+        {!loading && interviews.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-sm font-bold text-slate-700">Interview Requests</h2>
+              <span className="text-[11px] text-slate-400">{interviews.length}</span>
+            </div>
+            {interviews.map(interview => {
+              const status = String(interview.status === 'requested' ? 'pending' : interview.status);
+              return (
+                <div key={interview.id} className="rounded-2xl bg-white p-4 shadow-sm">
+                  <div className="flex justify-between gap-3">
+                    <div>
+                      <b className="text-sm">{interview.job?.title ?? 'General interview'}</b>
+                      <p className="text-xs text-gray-500">
+                        {interview.job?.company?.company_name ?? 'Employer'}
+                        {interview.job?.site?.site_name ? ` · ${interview.job.site.site_name}` : ''}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-400">
+                        {interview.request_type} · Requested {new Date(interview.created_at).toLocaleDateString('en-IN')}
+                      </p>
+                    </div>
+                    <span className="h-fit rounded-full bg-blue-50 px-2 py-1 text-xs font-semibold capitalize text-blue-700">{status}</span>
+                  </div>
+                  {interview.scheduled_at && (
+                    <p className="mt-2 text-xs font-semibold text-slate-700">
+                      Scheduled: {new Date(interview.scheduled_at).toLocaleString('en-IN')}
+                    </p>
+                  )}
+                  {!interview.scheduled_at && (interview.preferred_date || interview.preferred_time) && (
+                    <p className="mt-2 text-xs font-semibold text-slate-700">
+                      Preferred: {interview.preferred_date ? new Date(interview.preferred_date).toLocaleDateString('en-IN') : ''} {interview.preferred_time ?? ''}
+                    </p>
+                  )}
+                  {interview.message && <p className="mt-2 whitespace-pre-line text-xs text-gray-500">{interview.message}</p>}
+                  {interview.outcome && (
+                    <p className="mt-2 text-xs font-semibold text-slate-700">
+                      Outcome: {String(interview.outcome).split('_').join(' ')}{interview.feedback ? ` — ${interview.feedback}` : ''}
+                    </p>
+                  )}
+                  {!!interview.audit_events?.length && (
+                    <details className="mt-2">
+                      <summary className="cursor-pointer text-[11px] font-semibold text-blue-700">History ({interview.audit_events.length})</summary>
+                      <div className="mt-1 space-y-1 border-t border-slate-100 pt-1">
+                        {interview.audit_events.map(audit => (
+                          <div key={audit.id} className="flex justify-between gap-2 text-[11px] text-slate-500">
+                            <span className="capitalize">{String(audit.action).split('_').join(' ')}</span>
+                            <span>{new Date(audit.created_at).toLocaleString('en-IN')}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                  {status === 'pending' && (
+                    <div className="mt-3 flex gap-2">
+                      <button disabled={respondingInterview !== null} onClick={() => void respondToInterview(interview.id, 'accepted')} className="flex-1 rounded-xl bg-green-50 py-2 text-xs font-bold text-green-700 disabled:opacity-50">
+                        {respondingInterview === interview.id ? 'Submitting…' : 'Accept'}
+                      </button>
+                      <button disabled={respondingInterview !== null} onClick={() => void respondToInterview(interview.id, 'rejected')} className="flex-1 rounded-xl bg-red-50 py-2 text-xs font-bold text-red-700 disabled:opacity-50">
+                        {respondingInterview === interview.id ? 'Submitting…' : 'Reject'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
         {!loading && offers.length > 0 && (
           <div className="space-y-2.5">
             <div className="flex items-center justify-between px-1">
@@ -180,7 +262,7 @@ export default function ApplicationsScreen() {
                     {job.shift_type && <span className="flex items-center gap-1"><Clock size={10} />{job.shift_type} Shift</span>}
                     {job.salary_amount && (
                       <span className="font-bold" style={{ color: '#166534' }}>
-                        {job.salary_amount} GC/{job.payment_type === 'Monthly' ? 'mo' : 'day'}
+                        {job.salary_amount} 🪙/{job.payment_type === 'Monthly' ? 'mo' : 'day'}
                       </span>
                     )}
                   </div>
@@ -265,7 +347,7 @@ export default function ApplicationsScreen() {
                   {job.shift_type && <span className="flex items-center gap-1"><Clock size={10} />{job.shift_type} Shift</span>}
                   {job.salary_amount && (
                     <span className="font-bold" style={{ color: '#166534' }}>
-                      {job.salary_amount} GC/{job.payment_type === 'Monthly' ? 'mo' : 'day'}
+                      {job.salary_amount} 🪙/{job.payment_type === 'Monthly' ? 'mo' : 'day'}
                     </span>
                   )}
                 </div>
@@ -346,7 +428,7 @@ export default function ApplicationsScreen() {
                 {selectedApp.release_attachments?.length > 0 && <div className="mb-4 rounded-xl bg-blue-50 p-3"><h3 className="mb-2 text-sm font-bold">Release / termination documents</h3>{selectedApp.notes && <p className="mb-2 text-sm text-gray-600">{selectedApp.notes}</p>}<ReleaseAttachments application={selectedApp} role="associate" /></div>}
                 <div className="grid grid-cols-2 gap-2.5 mb-4">
                   {[
-                    { label: 'Salary', value: selectedJob.salary_amount ? `${selectedJob.salary_amount} GC/${selectedJob.payment_type === 'Monthly' ? 'mo' : 'day'}` : '—' },
+                    { label: 'Salary', value: selectedJob.salary_amount ? `${selectedJob.salary_amount} 🪙/${selectedJob.payment_type === 'Monthly' ? 'mo' : 'day'}` : '—' },
                     { label: 'Shift', value: selectedJob.shift_type ?? '—' },
                     { label: 'Shift Hours', value: selectedJob.duty_hours ?? '—' },
                     { label: 'Openings', value: selectedJob.guards_required ? `${selectedJob.guards_required} posts` : '—' },

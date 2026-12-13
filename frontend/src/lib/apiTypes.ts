@@ -40,6 +40,7 @@ export interface EmployerProfileRow {
 
 export interface GuardProfileRow {
   id: string;
+  employee_id: string;
   user_id: string;
   full_name: string | null;
   mobile: string | null;

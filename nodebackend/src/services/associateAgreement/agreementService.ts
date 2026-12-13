@@ -97,7 +97,7 @@ export async function generateAgreement(associatePartnerId: string, request?: { 
     agreementVersion: env.esign.agreementVersion,
     generatedAt,
     partnerName: eligibility.profile.fullName || eligibility.user.fullName,
-    partnerReference: associatePartnerId,
+    partnerReference: eligibility.profile.employeeId,
     mobile: eligibility.profile.mobile || eligibility.user.mobile || '',
     email: eligibility.user.email,
     address: eligibility.profile.address || '',
@@ -123,7 +123,7 @@ export async function generateAgreement(associatePartnerId: string, request?: { 
         originalDocumentPath: stored.path,
         originalDocumentHash,
         signerName: eligibility.profile.fullName || eligibility.user.fullName,
-        signerReference: associatePartnerId,
+        signerReference: eligibility.profile.employeeId,
       },
     });
   } catch (error) {
@@ -179,5 +179,6 @@ function safeEligibility(value: Awaited<ReturnType<typeof getOnboardingEligibili
     kyc_complete: value.kycComplete,
     missing_profile_fields: value.missingProfileFields,
     missing_documents: value.missingDocuments,
+    employee_id: value.profile.employeeId,
   };
 }

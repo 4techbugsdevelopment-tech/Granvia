@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bell, CheckCheck, RefreshCw, ShieldCheck } from 'lucide-react';
-import { downloadHiringDocument, listMyNotifications, markNotificationRead, type HiringDocument } from '../services/notificationService';
+import { downloadHiringDocument, listMyNotifications, markNotificationRead, resolveNotificationDestination, type HiringDocument, type NotificationDestination } from '../services/notificationService';
 
 interface NotificationBellProps {
   onCompleteVerification?: () => void;
   dark?: boolean;
+  onNavigate?: (destination: NotificationDestination) => void;
 }
 
-export default function NotificationBell({ onCompleteVerification, dark = false }: NotificationBellProps) {
+export default function NotificationBell({ onCompleteVerification, dark = false, onNavigate }: NotificationBellProps) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<any[]>([]);
+  const [navigationNotice, setNavigationNotice] = useState('');
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const refresh = async () => {
@@ -42,6 +44,22 @@ export default function NotificationBell({ onCompleteVerification, dark = false 
     await markNotificationRead(item.id);
   };
 
+  const openNotification = async (item: any) => {
+    await read(item);
+    if (!onNavigate) return;
+    try {
+      const resolved = await resolveNotificationDestination(item.id);
+      if (!resolved.available || !resolved.destination) {
+        setNavigationNotice(resolved.reason || 'The linked record is unavailable.');
+        return;
+      }
+      setOpen(false);
+      onNavigate(resolved.destination);
+    } catch {
+      setNavigationNotice('The linked record could not be opened.');
+    }
+  };
+
   return (
     <div ref={containerRef} className="relative">
       <button
@@ -64,6 +82,7 @@ export default function NotificationBell({ onCompleteVerification, dark = false 
             </div>
           </div>
           <div className="max-h-[calc(100vh-11rem)] overflow-y-auto p-2 sm:max-h-80">
+            {navigationNotice && <p role="status" className="mx-1 mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{navigationNotice}</p>}
             {items.length === 0 && <p className="px-3 py-8 text-center text-xs text-gray-400">No notifications</p>}
             {items.map(item => {
               const verification = item.type === 'associate_verification';
@@ -71,7 +90,7 @@ export default function NotificationBell({ onCompleteVerification, dark = false 
                 ? 'offer-letter'
                 : item.type?.startsWith('hiring_employment_agreement:') ? 'employment-agreement' : null;
               const applicationId = documentType ? item.type.split(':')[1] : undefined;
-              return <div key={item.id} onClick={() => void read(item)} className={`rounded-xl p-3 ${item.is_read ? '' : 'bg-blue-50'}`}>
+              return <div key={item.id} onClick={() => void openNotification(item)} className={`cursor-pointer rounded-xl p-3 ${item.is_read ? '' : 'bg-blue-50'}`}>
                 <div className="flex gap-2">
                   {verification && <ShieldCheck size={16} className="mt-0.5 shrink-0 text-amber-700" />}
                   <div className="min-w-0"><p className="break-words text-xs font-bold text-gray-900">{item.title}</p><p className="mt-1 break-words text-xs leading-snug text-gray-600">{item.message}</p><p className="mt-1 text-[10px] text-gray-400">{item.created_at ? new Date(item.created_at).toLocaleString('en-IN') : ''}</p>

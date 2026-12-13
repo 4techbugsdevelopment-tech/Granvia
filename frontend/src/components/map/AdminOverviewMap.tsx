@@ -8,7 +8,7 @@ import type { MapMarker, LatLng } from './types';
 interface Guard {
   id: string;
   name: string;
-  city?: string;
+  city?: string | null;
   latitude?: number | string | null;
   longitude?: number | string | null;
 }
@@ -17,9 +17,14 @@ interface Site {
   id: string;
   site_name?: string;
   name?: string;
-  city?: string;
+  city?: string | null;
   latitude?: number | string | null;
   longitude?: number | string | null;
+  address?: string | null;
+  employer_name?: string | null;
+  company_name?: string | null;
+  allocated_associate_count?: number;
+  status?: string | null;
 }
 
 interface Job {
@@ -51,14 +56,19 @@ export default function AdminOverviewMap({ guards = [], sites = [], jobs = [], m
       id: `guard-${g.id}`,
       position: { lat: Number(g.latitude), lng: Number(g.longitude) },
       title: g.name,
-      subtitle: g.city,
+      subtitle: g.city ?? undefined,
       type: 'guard' as const,
     })),
     ...sites.filter(hasCoords).map(s => ({
       id: `site-${s.id}`,
       position: { lat: Number(s.latitude), lng: Number(s.longitude) },
       title: s.site_name ?? s.name ?? 'Site',
-      subtitle: s.city,
+      subtitle: [
+        s.company_name || s.employer_name,
+        s.address || s.city,
+        s.allocated_associate_count == null ? null : `${s.allocated_associate_count} allocated associate${s.allocated_associate_count === 1 ? '' : 's'}`,
+        s.status ? `Status: ${s.status}` : null,
+      ].filter(Boolean).join(' · '),
       type: 'site' as const,
     })),
     ...jobs.filter(hasCoords).map(j => ({

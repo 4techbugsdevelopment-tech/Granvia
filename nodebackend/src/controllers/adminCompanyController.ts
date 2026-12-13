@@ -9,6 +9,8 @@ import * as attendance from './attendanceController';
 import * as site from './siteController';
 import * as job from './jobController';
 import * as companyController from './companyController';
+import * as interview from './interviewRequestController';
+import * as associateDiscovery from './associateDiscoveryController';
 
 const departments = z.enum(['hr', 'sales', 'operations', 'accounts']);
 const adminOwnerId = (req: Request) => req.delegatedAdminOwnerId ?? req.user!.id;
@@ -114,10 +116,10 @@ export async function workspace(req: Request, res: Response) {
         body.associateTypes = await prisma.associateType.findMany({ where: { status: 'active' }, select: { code: true, name: true }, orderBy: { name: 'asc' } });
       }
       if (modules.includes('company.associates')) body.applications = await associateNames(await prisma.jobApplication.findMany({
-        where: { ...where, job: where },
-        select: { id: true, status: true, appliedAt: true, notes: true, guardUserId: true, job: { select: { title: true } } },
-        orderBy: { appliedAt: 'desc' },
-      }));
+          where: { ...where, job: where },
+          select: { id: true, status: true, appliedAt: true, notes: true, guardUserId: true, job: { select: { id: true, title: true } } },
+          orderBy: { appliedAt: 'desc' },
+        }));
       return res.json(body);
     }
     case 'operations': {
@@ -143,6 +145,38 @@ export async function workspace(req: Request, res: Response) {
   }
 }
 
+export async function discovery(req: Request, res: Response) {
+  req.params.department = 'hr';
+  const context = await assignedCompany(req);
+  requireCompanyModule(context.employee.permissions, 'company.associates');
+  req.query = { ...req.query, company_id: context.company.id };
+  return delegateToEmployer(req, res, context, 'associate-discovery', null, associateDiscovery.index);
+}
+
+export async function discoveryProfile(req: Request, res: Response) {
+  req.params.department = 'hr';
+  const context = await assignedCompany(req);
+  requireCompanyModule(context.employee.permissions, 'company.associates');
+  req.query = { ...req.query, company_id: context.company.id };
+  return delegateToEmployer(req, res, context, 'associate-discovery-profile', req.params.guard, associateDiscovery.show);
+}
+
+export async function discoveryContact(req: Request, res: Response) {
+  req.params.department = 'hr';
+  const context = await assignedCompany(req);
+  requireCompanyModule(context.employee.permissions, 'company.associates');
+  req.query = { ...req.query, company_id: context.company.id };
+  return delegateToEmployer(req, res, context, 'associate-contact', req.params.guard, associateDiscovery.contact);
+}
+
+export async function interviews(req: Request, res: Response) {
+  req.params.department = 'hr';
+  const context = await assignedCompany(req);
+  requireCompanyModule(context.employee.permissions, 'company.associates');
+  req.query = { ...req.query, company_id: context.company.id };
+  return delegateToEmployer(req, res, context, 'interview-requests', null, interview.index);
+}
+
 function delegateToEmployer(
   req: Request,
   res: Response,
@@ -154,6 +188,7 @@ function delegateToEmployer(
   const actor = req.user!;
   const { employee, company, employer } = context;
   req.managedCompanyActorId = actor.id;
+  req.managedCompanyId = company.id;
   req.adminEmployerAccess = {
     actor_id: actor.id,
     actor_name: actor.fullName,
@@ -185,6 +220,10 @@ export async function create(req: Request, res: Response) {
       if (!selectedSite) throw new HttpError(422, 'Select a site from the assigned company.');
     }
     handler = job.store;
+  } else if (req.params.department === 'hr' && req.params.resource === 'interview-requests') {
+    requireCompanyModule(context.employee.permissions, 'company.associates');
+    req.body = { ...req.body, company_id: company.id };
+    handler = interview.store;
   } else if (req.params.department === 'operations' && req.params.resource === 'sites') {
     requireCompanyModule(context.employee.permissions, 'company.sites');
     req.body = { ...req.body, company_id: company.id };
@@ -203,7 +242,7 @@ export async function operation(req: Request, res: Response) {
     if (!await prisma.jobApplication.findFirst({ where: { id: req.params.record, companyId: company.id, employerUserId: employer.id, job: { companyId: company.id, employerUserId: employer.id } } })) {
       throw new HttpError(404, 'Application not found in this company.');
     }
-    req.body = z.object({ remarks: z.string().trim().min(1).max(4000) }).strict().parse(req.body);
+    req.body = z.object({ remarks: z.string().trim().min(1).max(4000), scheduled_at: z.coerce.date() }).strict().parse(req.body);
     req.params.application = req.params.record;
     handler = application.scheduleInterview;
   }
@@ -223,6 +262,13 @@ export async function action(req: Request, res: Response) {
     req.body = z.object({ status: z.enum(['applied', 'shortlisted', 'selected', 'scheduled', 'hired', 'not_hired', 'rejected', 'offer_sent', 'accepted', 'joined']), remarks: z.string().trim().max(4000).nullish() }).strict().parse(req.body);
     if (!await prisma.jobApplication.findFirst({ where: { ...where, job: { companyId: company.id, employerUserId: employer.id } } })) throw new HttpError(404, 'Application not found in this company.');
     req.params.application = req.params.record; handler = application.updateStatus;
+  } else if (department === 'hr' && resource === 'interview-requests') {
+    requireCompanyModule(context.employee.permissions, 'company.associates');
+    if (!await prisma.interviewRequest.findFirst({ where: { id: req.params.record, companyId: company.id, employerUserId: employer.id }, select: { id: true } })) {
+      throw new HttpError(404, 'Interview request not found in this company.');
+    }
+    req.params.interviewRequest = req.params.record;
+    handler = interview.update;
   } else if (department === 'hr' && resource === 'jobs') {
     requireCompanyModule(context.employee.permissions, 'company.jobs');
     if (!await prisma.jobPost.findFirst({ where })) throw new HttpError(404, 'Job not found in this company.');

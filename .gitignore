@@ -22,3 +22,10 @@ dist-ssr
 *.sw?
 .env.local
 .env
+vite.config.ts.timestamp-*
+coverage/
+*.tsbuildinfo
+
+# Local documentation
+/docs/
+*.md

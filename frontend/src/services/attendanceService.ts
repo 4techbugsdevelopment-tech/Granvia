@@ -5,9 +5,27 @@ function remap(record: any) {
   return { ...rest, guard_profiles: guard_profile ?? null, job_posts: job ?? null };
 }
 
-export async function listEmployerAttendance(companyId?: string) {
-  const { data } = await apiClient.get('/employer/attendance', { params: { company_id: companyId } });
-  return (data ?? []).map(remap);
+export type EmployerAttendanceFilters = Partial<{ site_id: string; guard_id: string; date_from: string; date_to: string; page: number; page_size: number }>;
+
+export type EmployerAttendancePage = {
+  items: any[];
+  pagination: { page: number; page_size: number; total: number; total_pages: number };
+};
+
+export async function listEmployerAttendance(companyId?: string, filters?: EmployerAttendanceFilters) {
+  const { data } = await apiClient.get('/employer/attendance', { params: { company_id: companyId, ...filters } });
+  const rows = Array.isArray(data) ? data : data?.items ?? [];
+  return rows.map(remap);
+}
+
+export async function getEmployerAttendancePage(companyId: string, filters: EmployerAttendanceFilters): Promise<EmployerAttendancePage> {
+  const { data } = await apiClient.get('/employer/attendance', { params: { company_id: companyId, ...filters } });
+  return { ...data, items: (data?.items ?? []).map(remap) };
+}
+
+export async function getEmployerAttendanceOptions(companyId: string): Promise<{ sites: { id: string; label: string; status: string }[]; associates: { id: string; employee_id: string; label: string }[] }> {
+  const { data } = await apiClient.get('/employer/attendance/options', { params: { company_id: companyId } });
+  return data;
 }
 
 export async function listEmployerAttendanceRequests(companyId?: string) {
