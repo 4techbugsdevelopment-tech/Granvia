@@ -18,6 +18,7 @@ import * as withdrawal from '../controllers/withdrawalController';
 import * as offer from '../controllers/jobOfferController';
 import * as payroll from '../controllers/payrollController';
 import * as interview from '../controllers/interviewRequestController';
+import * as agreement from '../controllers/agreementController';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -36,6 +37,9 @@ router.get('/guard/interview-requests', asyncHandler(interview.guardIndex));
 router.patch('/guard/interview-requests/:interviewRequest/respond', asyncHandler(interview.guardRespond));
 router.get('/guard/job-offers', asyncHandler(offer.guardIndex));
 router.patch('/guard/job-offers/:jobOffer', asyncHandler(offer.guardUpdate));
+router.get('/guard/employment-agreements', asyncHandler(agreement.guardIndex));
+router.patch('/guard/employment-agreements/:agreement/confirm', asyncHandler(agreement.guardConfirm));
+router.get('/guard/employment-agreements/:agreement/download', asyncHandler(agreement.guardDownload));
 
 router.get('/guard/availability', asyncHandler(availability.index));
 router.post('/guard/availability', asyncHandler(availability.store));

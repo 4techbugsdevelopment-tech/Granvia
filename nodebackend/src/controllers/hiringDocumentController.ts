@@ -1,16 +1,8 @@
 import fs from 'fs';
-import path from 'path';
 import { Request, Response } from 'express';
 import { HttpError } from '../utils/http';
 import { latestOfferLetterForAssociate, offerLetterForAssociateApplication } from '../services/offerLetterService';
-import { assertEmployerHiredAgreementAccess } from '../services/employmentAgreementService';
-
-// Resolve from the build first so backend-only deployments include the template.
-const AGREEMENT_PATHS = [
-  path.resolve(__dirname, '../documents/Employment Agreement.docx'),
-  path.resolve(__dirname, '../../documents/Employment Agreement.docx'),
-  path.resolve(__dirname, '../../../documents/Employment Agreement.docx'),
-];
+import { assertAgreementDocument, assertEmployerHiredAgreementAccess } from '../services/employmentAgreementService';
 const DOCUMENTS = {
   'offer-letter': {
     role: 'guard',
@@ -19,8 +11,8 @@ const DOCUMENTS = {
   },
   'employment-agreement': {
     role: 'employer',
-    filename: 'Employment Agreement.docx',
-    contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    filename: 'Employment Agreement.pdf',
+    contentType: 'application/pdf',
   },
 } as const;
 
@@ -38,13 +30,8 @@ export async function download(req: Request, res: Response) {
       : await latestOfferLetterForAssociate(req.user!.id);
   } else {
     if (!applicationId) throw new HttpError(422, 'application_id is required.');
-    await assertEmployerHiredAgreementAccess(req.user!.id, req.user!.role, applicationId);
-    const agreementPath = AGREEMENT_PATHS.find((candidate) => fs.existsSync(candidate));
-    if (!agreementPath) {
-      console.error('Employment agreement template missing. Checked:', AGREEMENT_PATHS);
-      throw new HttpError(503, 'Employment agreement template is unavailable. Please contact support.');
-    }
-    absolutePath = agreementPath;
+    const agreement = await assertEmployerHiredAgreementAccess(req.user!.id, req.user!.role, applicationId);
+    absolutePath = await assertAgreementDocument(agreement);
   }
   if (!fs.existsSync(absolutePath)) throw new HttpError(404, 'Document file not found.');
 

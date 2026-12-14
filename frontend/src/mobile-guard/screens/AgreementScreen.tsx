@@ -4,6 +4,7 @@ import {
   AgreementState, completeSandboxEsign, fetchAgreementPdf, generateAgreement,
   getAgreement, giveAgreementConsent, initiateAgreementEsign,
 } from '../../services/associateAgreementService';
+import { confirmMyEmploymentAgreement, downloadMyEmploymentAgreement, listMyEmploymentAgreements } from '../../services/hiringService';
 
 const COMPLETE = new Set(['SIGNED', 'SANDBOX_SIGNED']);
 const PENDING = new Set(['ESIGN_INITIATED', 'ESIGN_PENDING', 'ESIGN_SUCCESS', 'VERIFICATION_PENDING']);
@@ -17,9 +18,13 @@ export default function AgreementScreen() {
   const [checked, setChecked] = useState(false);
   const [error, setError] = useState('');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [employmentAgreements, setEmploymentAgreements] = useState<any[]>([]);
 
   const load = useCallback(async () => {
-    try { setState(await getAgreement()); setError(''); }
+    try {
+      const [onboarding, employment] = await Promise.all([getAgreement(), listMyEmploymentAgreements()]);
+      setState(onboarding); setEmploymentAgreements(employment); setError('');
+    }
     catch (e) { setError(message(e)); }
     finally { setLoading(false); }
   }, []);
@@ -108,6 +113,18 @@ export default function AgreementScreen() {
         {state?.sandbox_mode && state.status === 'ESIGN_PENDING' && <button disabled={busy} onClick={() => run(completeSandboxEsign)} className="w-full py-3 rounded-xl border border-amber-500 text-amber-800 bg-amber-50 font-bold">Complete Sandbox Test (Not Legal)</button>}
         {PENDING.has(state!.status) && <button onClick={load} className="w-full py-3 rounded-xl bg-white text-slate-700 font-semibold flex justify-center items-center gap-2"><RefreshCw size={15} /> Check verified status</button>}
       </>}
+
+      <section className="rounded-2xl bg-white p-4 shadow-sm">
+        <div className="mb-3"><h2 className="font-bold text-slate-900">Employment Agreements</h2><p className="text-xs text-slate-500">Job-specific terms and Annexure A salary snapshots. These are separate from the onboarding agreement above.</p></div>
+        {employmentAgreements.length === 0 ? <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-500">No employment agreement has been generated yet.</p> : <div className="space-y-3">
+          {employmentAgreements.map(row => <article key={row.id} className="rounded-xl border border-slate-200 p-3">
+            <div className="flex items-start justify-between gap-2"><div><b className="text-sm text-slate-900">{row.job?.title ?? row.title}</b><p className="text-xs text-slate-500">{row.job?.company?.company_name ?? 'Employer'} · {row.job?.site?.site_name ?? 'Allocated site'}</p><p className="mt-1 text-[11px] text-slate-400">{row.agreement_number} · Version {row.version ?? 1}</p></div><span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold uppercase text-slate-600">{row.status}</span></div>
+            <div className="mt-3 grid grid-cols-2 gap-2 text-xs"><div className="rounded-lg bg-slate-50 p-2"><span className="block text-slate-400">Gross pay</span><b>{row.employment_snapshot?.salary?.gross_monthly ?? row.employment_snapshot?.salary?.gross_per_period ?? '--'} 🪙</b></div><div className="rounded-lg bg-slate-50 p-2"><span className="block text-slate-400">Salary revision</span><b>v{row.employment_snapshot?.salary?.salary_revision_version ?? 1}</b></div></div>
+            <div className="mt-3 flex flex-wrap gap-2"><button onClick={() => void downloadMyEmploymentAgreement(row.id, row.agreement_number, row.version ?? 1, true)} className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700">Preview PDF</button><button onClick={() => void downloadMyEmploymentAgreement(row.id, row.agreement_number, row.version ?? 1)} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700">Download</button>{row.guard_confirmation_status !== 'confirmed' && row.status !== 'superseded' && <button onClick={async () => { await confirmMyEmploymentAgreement(row.id); await load(); }} className="rounded-lg bg-green-50 px-3 py-2 text-xs font-bold text-green-700">Confirm terms</button>}</div>
+            <p className="mt-2 text-[11px] text-slate-400">Employer: {row.employer_confirmation_status} · Associate: {row.guard_confirmation_status}</p>
+          </article>)}
+        </div>}
+      </section>
     </div>
   </div>;
 }

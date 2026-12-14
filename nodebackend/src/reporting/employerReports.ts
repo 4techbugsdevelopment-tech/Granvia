@@ -37,7 +37,7 @@ export const reportColumns: Record<EmployerReportKind, Column[]> = {
   applications: columns([...common, ['applied_at', 'Applied date'], ['reviewed_at', 'Reviewed date'], ['reviewer', 'Reviewer']]),
   interviews: columns([...common, ['request_type', 'Request type'], ['preferred_date', 'Preferred date'], ['preferred_time', 'Preferred time'], ['created_at', 'Created date'], ['message', 'Message']]),
   offers: columns([...common, ['offered_salary', 'Offered salary (GC)'], ['duty_hours', 'Duty hours'], ['shift_type', 'Shift'], ['start_date', 'Start date'], ['created_at', 'Created date']]),
-  agreements: columns([...common, ['agreement_number', 'Agreement number'], ['title', 'Title'], ['employer_confirmation', 'Employer confirmation'], ['associate_confirmation', 'Associate confirmation'], ['platform_confirmation', 'Platform confirmation'], ['created_at', 'Created date'], ['signed_at', 'Signed date']]),
+  agreements: columns([...common, ['agreement_number', 'Agreement number'], ['agreement_version', 'Agreement version'], ['salary_revision', 'Salary revision'], ['salary_gross', 'Agreed gross (GC)'], ['salary_net', 'Agreed net (GC)'], ['annual_ctc', 'Annual CTC (GC)'], ['title', 'Title'], ['employer_confirmation', 'Employer confirmation'], ['associate_confirmation', 'Associate confirmation'], ['platform_confirmation', 'Platform confirmation'], ['generated_at', 'Generated date'], ['created_at', 'Created date'], ['signed_at', 'Signed date']]),
   attendance: columns([...common, ['attendance_date', 'Attendance date'], ['in_time', 'Check-in'], ['out_time', 'Check-out'], ['total_hours', 'Recorded hours'], ['entry_mode', 'Entry mode'], ['checkout_method', 'Checkout method'], ['remarks', 'Remarks'], ['payment_id', 'Settlement ID'], ['payment_status', 'Settlement status'], ['payment_amount', 'Settlement amount (GC)']]),
   'attendance-exceptions': columns([...common, ['request_type', 'Request type'], ['created_at', 'Requested date'], ['decided_at', 'Decision date'], ['message', 'Message'], ['remarks', 'Decision remarks']]),
 };
@@ -45,7 +45,7 @@ const configs = {
   applications: { table: 'jobApplication', dates: { applied: ['appliedAt', 'timestamp'] }, defaultDate: 'applied', select: { appliedAt: true, reviewedAt: true, reviewedBy: true } },
   interviews: { table: 'interviewRequest', dates: { created: ['createdAt', 'timestamp'], preferred: ['preferredDate', 'calendar'] }, defaultDate: 'created', select: { requestType: true, preferredDate: true, preferredTime: true, createdAt: true, message: true } },
   offers: { table: 'jobOffer', dates: { created: ['createdAt', 'timestamp'], start: ['startDate', 'calendar'] }, defaultDate: 'created', select: { offeredSalary: true, dutyHours: true, shiftType: true, startDate: true, createdAt: true } },
-  agreements: { table: 'agreement', dates: { created: ['createdAt', 'timestamp'], signed: ['signedAt', 'timestamp'] }, defaultDate: 'created', select: { agreementNumber: true, title: true, employerConfirmationStatus: true, guardConfirmationStatus: true, platformConfirmationStatus: true, createdAt: true, signedAt: true } },
+  agreements: { table: 'agreement', dates: { created: ['createdAt', 'timestamp'], signed: ['signedAt', 'timestamp'] }, defaultDate: 'created', select: { agreementNumber: true, version: true, employmentSnapshot: true, title: true, employerConfirmationStatus: true, guardConfirmationStatus: true, platformConfirmationStatus: true, generatedAt: true, createdAt: true, signedAt: true } },
   attendance: { table: 'attendanceRecord', dates: { attendance: ['attendanceDate', 'calendar'] }, defaultDate: 'attendance', select: { attendanceDate: true, inTime: true, outTime: true, totalHours: true, entryMode: true, checkoutMethod: true, employerRemarks: true, guardRemarks: true } },
   'attendance-exceptions': { table: 'attendanceExceptionRequest', dates: { requested: ['createdAt', 'timestamp'], decided: ['decidedAt', 'timestamp'] }, defaultDate: 'requested', select: { requestType: true, createdAt: true, decidedAt: true, message: true, employerRemarks: true } },
 } as const;
@@ -183,8 +183,19 @@ export async function employerReport(db: Db, actor: ReportActor | undefined, kin
       rows = page.map(r => {
         const job = nested(r.job);
         const row: Raw = { id: r.id, ...(role === 'super_admin' ? { employer: names.get(String(job.employerUserId ?? r.employerUserId)) ?? null } : {}), associate: names.get(String(r.guardUserId)) ?? null, job: job.title ?? null, site: scopedSiteName(job, String(job.employerUserId ?? r.employerUserId)), status: r.status };
-        const mapping: Record<string, string> = { appliedAt: 'applied_at', reviewedAt: 'reviewed_at', createdAt: 'created_at', preferredDate: 'preferred_date', preferredTime: 'preferred_time', requestType: 'request_type', message: 'message', offeredSalary: 'offered_salary', dutyHours: 'duty_hours', shiftType: 'shift_type', startDate: 'start_date', agreementNumber: 'agreement_number', title: 'title', employerConfirmationStatus: 'employer_confirmation', guardConfirmationStatus: 'associate_confirmation', platformConfirmationStatus: 'platform_confirmation', signedAt: 'signed_at', attendanceDate: 'attendance_date', inTime: 'in_time', outTime: 'out_time', totalHours: 'total_hours', entryMode: 'entry_mode', checkoutMethod: 'checkout_method', employerRemarks: 'remarks', decidedAt: 'decided_at' };
+        const mapping: Record<string, string> = { appliedAt: 'applied_at', reviewedAt: 'reviewed_at', createdAt: 'created_at', preferredDate: 'preferred_date', preferredTime: 'preferred_time', requestType: 'request_type', message: 'message', offeredSalary: 'offered_salary', dutyHours: 'duty_hours', shiftType: 'shift_type', startDate: 'start_date', agreementNumber: 'agreement_number', version: 'agreement_version', title: 'title', employerConfirmationStatus: 'employer_confirmation', guardConfirmationStatus: 'associate_confirmation', platformConfirmationStatus: 'platform_confirmation', generatedAt: 'generated_at', signedAt: 'signed_at', attendanceDate: 'attendance_date', inTime: 'in_time', outTime: 'out_time', totalHours: 'total_hours', entryMode: 'entry_mode', checkoutMethod: 'checkout_method', employerRemarks: 'remarks', decidedAt: 'decided_at' };
         for (const field of Object.keys(config.select)) if (mapping[field]) row[mapping[field]] = value(r[field]);
+        if (kind === 'agreements' && typeof r.employmentSnapshot === 'string') {
+          try {
+            const salary = nested(nested(JSON.parse(r.employmentSnapshot)).salary);
+            row.salary_revision = value(salary.salary_revision_version);
+            row.salary_gross = value(salary.gross_monthly ?? salary.gross_per_period);
+            row.salary_net = value(salary.net_monthly ?? salary.net_per_period);
+            row.annual_ctc = value(salary.annual_ctc);
+          } catch {
+            // Legacy agreement rows remain reportable without inventing a salary breakup.
+          }
+        }
         if (kind === 'applications') row.reviewer = names.get(String(r.reviewedBy)) ?? null;
         return row;
       });

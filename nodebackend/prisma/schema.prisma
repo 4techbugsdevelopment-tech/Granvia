@@ -486,6 +486,7 @@ model JobPost {
   payments                    Payment[]
   attendanceExceptionRequests AttendanceExceptionRequest[]
   salaryStructure             JobSalaryStructure?
+  salaryRevisions             JobSalaryRevision[]
   salaryAuditEvents           JobSalaryAuditEvent[]
   payrollResults              PayrollResult[]
   minimumWageSnapshots        JobMinimumWageSnapshot[]
@@ -717,6 +718,34 @@ model JobSalaryStructure {
   @@map("job_salary_structures")
 }
 
+model JobSalaryRevision {
+  id                    String           @id @default(uuid()) @db.NVarChar(36)
+  jobId                 String           @map("job_id") @db.NVarChar(36)
+  sourceStructureId     String?          @map("source_structure_id") @db.NVarChar(36)
+  version               Int
+  effectiveFrom         DateTime         @map("effective_from") @db.Date
+  effectiveUntil        DateTime?        @map("effective_until") @db.Date
+  paymentFrequency      String           @map("payment_frequency") @db.NVarChar(30)
+  structureSnapshot     String           @map("structure_snapshot") @db.NVarChar(Max)
+  grossAmount           Decimal          @map("gross_amount") @db.Decimal(12, 2)
+  deductionAmount       Decimal          @map("deduction_amount") @db.Decimal(12, 2)
+  netAmount             Decimal          @map("net_amount") @db.Decimal(12, 2)
+  employerContribution  Decimal          @map("employer_contribution") @db.Decimal(12, 2)
+  employerCost          Decimal          @map("employer_cost") @db.Decimal(12, 2)
+  annualCtc             Decimal          @map("annual_ctc") @db.Decimal(14, 2)
+  calculationVersion    Int              @map("calculation_version")
+  changeReason          String?          @map("change_reason") @db.NVarChar(1000)
+  createdByUserId       String           @map("created_by_user_id") @db.NVarChar(36)
+  createdAt             DateTime         @default(now()) @map("created_at")
+  job                   JobPost          @relation(fields: [jobId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  applications          JobApplication[]
+  agreements            Agreement[]
+
+  @@unique([jobId, version])
+  @@index([jobId, effectiveFrom, effectiveUntil])
+  @@map("job_salary_revisions")
+}
+
 model LwfMasterSetting {
   id              String   @id @default(uuid()) @db.NVarChar(36)
   scopeKey        String   @unique @default("STANDARD") @map("scope_key") @db.NVarChar(30)
@@ -905,12 +934,18 @@ model JobApplication {
   notes              String?   @db.NVarChar(Max)
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at")
+  salaryRevisionId   String?   @map("salary_revision_id") @db.NVarChar(36)
+  salarySnapshot     String?   @map("salary_snapshot") @db.NVarChar(Max)
+  salaryAssignedAt   DateTime? @map("salary_assigned_at")
+  employmentStartedAt DateTime? @map("employment_started_at")
 
   job JobPost @relation(fields: [jobId], references: [id])
+  salaryRevision JobSalaryRevision? @relation(fields: [salaryRevisionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([jobId])
   @@index([guardUserId])
   @@index([employerUserId])
+  @@index([salaryRevisionId])
   @@unique([jobId, guardUserId], map: "job_applications_job_guard_unique")
   @@map("job_applications")
 }
@@ -1017,11 +1052,39 @@ model Agreement {
   platformConfirmationStatus String    @default("pending") @map("platform_confirmation_status")
   createdAt                  DateTime  @default(now()) @map("created_at")
   updatedAt                  DateTime  @default(now()) @updatedAt @map("updated_at")
+  version                    Int       @default(1)
+  salaryRevisionId           String?   @map("salary_revision_id") @db.NVarChar(36)
+  employmentSnapshot         String?   @map("employment_snapshot") @db.NVarChar(Max)
+  documentPath               String?   @map("document_path") @db.NVarChar(1000)
+  documentHash               String?   @map("document_hash") @db.NVarChar(128)
+  generatedAt                DateTime? @map("generated_at")
+  generatedByUserId          String?   @map("generated_by_user_id") @db.NVarChar(36)
+  supersedesAgreementId      String?   @map("supersedes_agreement_id") @db.NVarChar(36)
 
   job JobPost? @relation(fields: [jobId], references: [id])
+  salaryRevision JobSalaryRevision? @relation(fields: [salaryRevisionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  supersedes Agreement? @relation("AgreementVersions", fields: [supersedesAgreementId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  laterVersions Agreement[] @relation("AgreementVersions")
+  auditEvents AgreementAuditEvent[]
 
   @@index([employerUserId])
+  @@index([jobId, guardUserId, version])
+  @@index([salaryRevisionId])
   @@map("agreements")
+}
+
+model AgreementAuditEvent {
+  id          String    @id @default(uuid()) @db.NVarChar(36)
+  agreementId String    @map("agreement_id") @db.NVarChar(36)
+  actorUserId String?   @map("actor_user_id") @db.NVarChar(36)
+  action      String    @db.NVarChar(80)
+  metadata    String?   @db.NVarChar(Max)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  agreement   Agreement @relation(fields: [agreementId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([agreementId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@map("agreement_audit_events")
 }
 
 model AttendanceRecord {

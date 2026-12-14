@@ -48,7 +48,11 @@ export const salaryComponentSchema = z.object({
   if (component.applicability_min_gross && component.applicability_max_gross && new Prisma.Decimal(component.applicability_min_gross).greaterThan(component.applicability_max_gross)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['applicability_max_gross'], message: 'Maximum applicable gross must be at least the minimum.' });
 });
 
-export const salaryStructureInputSchema = z.object({ components: z.array(salaryComponentSchema).min(1).max(50) }).strict().superRefine((structure, context) => {
+export const salaryStructureInputSchema = z.object({
+  components: z.array(salaryComponentSchema).min(1).max(50),
+  effective_from: z.coerce.date().optional(),
+  change_reason: z.string().trim().min(3).max(1000).optional(),
+}).strict().superRefine((structure, context) => {
   const seen = new Set<string>();
   structure.components.forEach((component, index) => {
     if (seen.has(component.code)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['components', index, 'code'], message: `Duplicate component identifier: ${component.code}.` });
@@ -135,9 +139,38 @@ export function calculateSalaryStructure(raw: unknown, statutoryRules: Rule[] = 
   };
 }
 
-export const salaryStructureInclude = { salaryStructure: { include: { components: { orderBy: [{ sortOrder: 'asc' as const }, { id: 'asc' as const }] } } } };
+export const salaryStructureInclude = {
+  salaryStructure: { include: { components: { orderBy: [{ sortOrder: 'asc' as const }, { id: 'asc' as const }] } } },
+  salaryRevisions: { orderBy: { version: 'desc' as const } },
+};
+
+function startOfUtcDay(value: Date) {
+  return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()));
+}
+
+function previousUtcDay(value: Date) {
+  const date = startOfUtcDay(value);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date;
+}
+
+export function salaryRevisionSnapshot(result: ReturnType<typeof calculateSalaryStructure> & Record<string, unknown>) {
+  return JSON.stringify(result);
+}
+
+export async function resolveJobSalaryRevision(tx: Prisma.TransactionClient, jobId: string, effectiveAt: Date) {
+  return tx.jobSalaryRevision.findFirst({
+    where: {
+      jobId,
+      effectiveFrom: { lte: startOfUtcDay(effectiveAt) },
+      OR: [{ effectiveUntil: null }, { effectiveUntil: { gte: startOfUtcDay(effectiveAt) } }],
+    },
+    orderBy: [{ effectiveFrom: 'desc' }, { version: 'desc' }],
+  });
+}
 
 export async function saveJobSalaryStructure(tx: Prisma.TransactionClient, jobId: string, employerUserId: string, actorUserId: string, raw: unknown, requestedPaymentType?: unknown) {
+  const requested = salaryStructureInputSchema.parse(raw);
   const [rules, job] = await Promise.all([
     tx.salaryStatutoryRule.findMany({ where: { employerUserId } }),
     tx.jobPost.findUnique({ where: { id: jobId }, include: { site: { select: { state: true } }, company: { select: { state: true, businessType: true } } } }),
@@ -147,7 +180,7 @@ export async function saveJobSalaryStructure(tx: Prisma.TransactionClient, jobId
   const withoutClientLwf = applyEffectiveLwfSetting(raw, null);
   const applicableRules = paymentFrequency === 'Monthly' ? rules : [];
   const base = calculateSalaryStructure(withoutClientLwf.input, applicableRules, paymentFrequency);
-  const effectiveDate = job.startDate ?? new Date();
+  const effectiveDate = startOfUtcDay(requested.effective_from ?? job.startDate ?? new Date());
   const stateText = job.site?.state ?? job.company?.state ?? null;
   // LWF policies and their schedules are monthly. Never inject them into a Daily or
   // Weekly payment period; custom deductions still follow the job's configured period.
@@ -194,6 +227,46 @@ export async function saveJobSalaryStructure(tx: Prisma.TransactionClient, jobId
   });
   await tx.jobSalaryComponent.deleteMany({ where: { structureId: structure.id } });
   await tx.jobSalaryComponent.createMany({ data: result.components.map(component => ({ structureId: structure.id, code: component.code, name: component.name, category: component.category, calculationType: component.calculation_type, fixedAmount: component.fixed_amount, percentage: component.percentage, percentageBasis: component.percentage_basis, monthlyAmount: component.monthly_amount, enabled: component.enabled, classification: component.classification, statutoryCode: component.statutory_code, applicabilityMinGross: component.applicability_min_gross, applicabilityMaxGross: component.applicability_max_gross, monthlyCap: component.monthly_cap, isCustom: component.is_custom, sortOrder: component.sort_order })) });
-  await tx.jobSalaryAuditEvent.create({ data: { jobId, actorUserId, action: 'salary_structure_saved', snapshot: JSON.stringify(result) } });
-  return result;
+  const revisionSnapshot = salaryRevisionSnapshot(result);
+  const latest = await tx.jobSalaryRevision.findFirst({ where: { jobId }, orderBy: { version: 'desc' } });
+  let revision;
+  if (latest && latest.effectiveFrom.getTime() === effectiveDate.getTime()) {
+    const [applicationReferences, agreementReferences] = await Promise.all([
+      tx.jobApplication.count({ where: { salaryRevisionId: latest.id } }),
+      tx.agreement.count({ where: { salaryRevisionId: latest.id } }),
+    ]);
+    if (applicationReferences || agreementReferences) {
+      throw new HttpError(422, 'This salary revision is already assigned to employment records. Choose a later effective date to create a new revision.');
+    }
+    revision = await tx.jobSalaryRevision.update({
+      where: { id: latest.id },
+      data: {
+        sourceStructureId: structure.id, paymentFrequency, structureSnapshot: revisionSnapshot,
+        grossAmount: result.gross_monthly, deductionAmount: result.deductions_monthly, netAmount: result.net_monthly,
+        employerContribution: result.employer_contributions_monthly, employerCost: result.employer_cost_monthly,
+        annualCtc: result.annual_ctc, calculationVersion: result.calculation_version,
+        changeReason: requested.change_reason ?? latest.changeReason, createdByUserId: actorUserId,
+      },
+    });
+  } else {
+    if (latest && effectiveDate <= latest.effectiveFrom) {
+      throw new HttpError(422, `Salary revision effective date must be after ${latest.effectiveFrom.toISOString().slice(0, 10)}.`);
+    }
+    if (latest && latest.effectiveUntil == null) {
+      await tx.jobSalaryRevision.update({ where: { id: latest.id }, data: { effectiveUntil: previousUtcDay(effectiveDate) } });
+    }
+    revision = await tx.jobSalaryRevision.create({
+      data: {
+        jobId, sourceStructureId: structure.id, version: (latest?.version ?? 0) + 1,
+        effectiveFrom: effectiveDate, paymentFrequency, structureSnapshot: revisionSnapshot,
+        grossAmount: result.gross_monthly, deductionAmount: result.deductions_monthly, netAmount: result.net_monthly,
+        employerContribution: result.employer_contributions_monthly, employerCost: result.employer_cost_monthly,
+        annualCtc: result.annual_ctc, calculationVersion: result.calculation_version,
+        changeReason: requested.change_reason ?? (latest ? 'Salary structure revised.' : 'Initial salary structure.'),
+        createdByUserId: actorUserId,
+      },
+    });
+  }
+  await tx.jobSalaryAuditEvent.create({ data: { jobId, actorUserId, action: latest ? 'salary_revision_saved' : 'salary_revision_created', snapshot: JSON.stringify({ ...result, salary_revision_id: revision.id, salary_revision_version: revision.version, effective_from: revision.effectiveFrom }) } });
+  return { ...result, salary_revision_id: revision.id, salary_revision_version: revision.version, effective_from: revision.effectiveFrom };
 }

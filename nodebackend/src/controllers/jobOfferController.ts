@@ -200,9 +200,6 @@ export async function guardUpdate(req: Request, res: Response) {
           reviewedBy: req.user!.id,
         },
       });
-      if (plan.applicationStatus === 'hired') {
-        await ensureEmploymentAgreementForApplication(tx, application);
-      }
     }
 
     await tx.applicationStatusLog.create({
@@ -220,6 +217,7 @@ export async function guardUpdate(req: Request, res: Response) {
 
   if (plan.applicationStatus && application) {
     if (plan.applicationStatus === 'hired') {
+      await ensureEmploymentAgreementForApplication(application.id, req.user!.id);
       await notifyUnverifiedHiredApplication(application.id);
       await deliverHiringDocumentsForApplication(application.id);
     }

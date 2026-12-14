@@ -138,7 +138,9 @@ router.patch('/employer/job-offers/:jobOffer', asyncHandler(offer.update));
 
 router.get('/employer/agreements', asyncHandler(agreement.index));
 router.post('/employer/agreements', asyncHandler(agreement.store));
+router.post('/employer/agreements/regenerate', asyncHandler(agreement.regenerate));
 router.patch('/employer/agreements/:agreement', asyncHandler(agreement.update));
+router.get('/employer/agreements/:agreement/download', asyncHandler(agreement.employerDownload));
 
 router.get('/employer/payments', asyncHandler(payment.index));
 router.post('/employer/payments', asyncHandler(payment.store));

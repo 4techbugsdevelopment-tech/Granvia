@@ -27,7 +27,7 @@ export async function downloadHiringDocument(document: HiringDocument, applicati
   const url = URL.createObjectURL(data);
   const anchor = window.document.createElement('a');
   anchor.href = url;
-  anchor.download = document === 'offer-letter' ? 'Offer letter.pdf' : 'Employment Agreement.docx';
+  anchor.download = document === 'offer-letter' ? 'Offer letter.pdf' : 'Employment Agreement.pdf';
   anchor.click();
   URL.revokeObjectURL(url);
 }

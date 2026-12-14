@@ -356,7 +356,7 @@ async function associateWorkHistory(db: Db, actor: ReportActor, q: Query, skip: 
   ]);
   const applications = await db.jobApplication.findMany({
     where, skip, take, orderBy: [{ appliedAt: 'desc' }, { id: 'desc' }],
-    select: { id: true, guardUserId: true, employerUserId: true, status: true, appliedAt: true, reviewedAt: true,
+    select: { id: true, guardUserId: true, employerUserId: true, status: true, appliedAt: true, reviewedAt: true, salarySnapshot: true, salaryAssignedAt: true,
       job: { select: { id: true, employerUserId: true, title: true, salaryAmount: true, paymentType: true, shiftType: true, dutyHours: true, startDate: true, endDate: true,
         company: { select: { companyName: true } }, site: { select: { siteName: true, address: true, city: true, state: true, pincode: true } } } } },
   });
@@ -366,7 +366,7 @@ async function associateWorkHistory(db: Db, actor: ReportActor, q: Query, skip: 
     readInChunks(applications.map(application => application.job.employerUserId), batch => db.user.findMany({ where: { id: { in: batch }, role: 'employer' }, select: { id: true, fullName: true } })),
     pairs.length ? db.attendanceRecord.groupBy({ by: ['guardUserId', 'jobId', 'status'], where: { OR: pairs }, _count: { _all: true }, _sum: { totalHours: true }, _min: { attendanceDate: true }, _max: { attendanceDate: true } }) : [],
     pairs.length ? db.payment.groupBy({ by: ['guardUserId', 'jobId', 'paymentStatus'], where: { OR: pairs }, _count: { _all: true }, _sum: { amount: true } }) : [],
-    pairs.length ? db.agreement.findMany({ where: { OR: pairs }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true, guardUserId: true, jobId: true, agreementNumber: true, status: true, effectiveFrom: true, effectiveUntil: true, signedAt: true } }) : [],
+    pairs.length ? db.agreement.findMany({ where: { OR: pairs }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true, guardUserId: true, jobId: true, agreementNumber: true, version: true, status: true, effectiveFrom: true, effectiveUntil: true, generatedAt: true, signedAt: true } }) : [],
   ]);
   const associateNames = new Map(associates.map(user => [user.id, user]));
   const employerNames = new Map(employers.map(user => [user.id, user.fullName]));
@@ -397,22 +397,28 @@ async function associateWorkHistory(db: Db, actor: ReportActor, q: Query, skip: 
       { code: 'WORK_HISTORY_DATES', section: 'dates', message: 'From/Through filters use the application date. Job dates come from the job record; first/last attendance are recorded work evidence and may be unavailable.' },
       { code: 'WORK_HISTORY_EARNINGS', section: 'earnings', message: 'Completed and processing earnings are stored payment records for the Associate/job pair. Completed does not independently prove bank payout; salary is the job posting amount and is not added to earnings.' },
     ],
-    columns: col(['employee_id', 'Employee ID'], ['associate', 'Associate'], ['mobile', 'Mobile'], ['email', 'Email'], ['employer', 'Employer'], ['company', 'Company'], ['job', 'Job'], ['site', 'Site'], ['work_location', 'Work location'], ['employment_status', 'Employment status'], ['applied_at', 'Applied at'], ['job_start', 'Job start'], ['job_end', 'Job end'], ['shift', 'Shift'], ['duty_hours', 'Duty hours'], ['posted_salary', 'Posted salary (GC)'], ['payment_type', 'Salary basis'], ['attendance_records', 'Attendance records'], ['approved_attendance', 'Approved / verified attendance'], ['attendance_statuses', 'Attendance statuses'], ['recorded_hours', 'Recorded hours'], ['first_attendance', 'First attendance'], ['last_attendance', 'Last attendance'], ['completed_earnings', 'Recorded completed earnings (GC)'], ['processing_earnings', 'Recorded processing earnings (GC)'], ['payment_statuses', 'Payment statuses'], ['agreement_status', 'Agreement status'], ['agreement_number', 'Agreement number'], ['agreement_from', 'Agreement effective from'], ['agreement_until', 'Agreement effective until'], ['agreement_signed_at', 'Agreement signed at'], ['id', 'Application ID']),
+    columns: col(['employee_id', 'Employee ID'], ['associate', 'Associate'], ['mobile', 'Mobile'], ['email', 'Email'], ['employer', 'Employer'], ['company', 'Company'], ['job', 'Job'], ['site', 'Site'], ['work_location', 'Work location'], ['employment_status', 'Employment status'], ['applied_at', 'Applied at'], ['job_start', 'Job start'], ['job_end', 'Job end'], ['shift', 'Shift'], ['duty_hours', 'Duty hours'], ['posted_salary', 'Posted salary (GC)'], ['payment_type', 'Salary basis'], ['salary_revision', 'Assigned salary revision'], ['agreed_gross', 'Agreed gross (GC)'], ['agreed_net', 'Agreed net (GC)'], ['agreed_annual_ctc', 'Agreed annual CTC (GC)'], ['salary_assigned_at', 'Salary assigned at'], ['attendance_records', 'Attendance records'], ['approved_attendance', 'Approved / verified attendance'], ['attendance_statuses', 'Attendance statuses'], ['recorded_hours', 'Recorded hours'], ['first_attendance', 'First attendance'], ['last_attendance', 'Last attendance'], ['completed_earnings', 'Recorded completed earnings (GC)'], ['processing_earnings', 'Recorded processing earnings (GC)'], ['payment_statuses', 'Payment statuses'], ['agreement_status', 'Agreement status'], ['agreement_number', 'Agreement number'], ['agreement_version', 'Agreement version'], ['agreement_from', 'Agreement effective from'], ['agreement_until', 'Agreement effective until'], ['agreement_generated_at', 'Agreement generated at'], ['agreement_signed_at', 'Agreement signed at'], ['id', 'Application ID']),
     items: applications.map(application => {
       const pair = key(application.guardUserId, application.job.id), user = associateNames.get(application.guardUserId), att = attendance.get(pair), pay = payments.get(pair) ?? {}, agreement = agreementByWork.get(pair), site = application.job.site;
       const location = site ? [site.address, site.city, site.state, site.pincode].filter(Boolean).join(', ') || site.siteName : null;
+      let assignedSalary: Record<string, any> = {};
+      if (application.salarySnapshot) {
+        try { assignedSalary = JSON.parse(application.salarySnapshot); } catch { assignedSalary = {}; }
+      }
       return { id: application.id, employee_id: user?.guardProfile?.employeeId ?? null, associate: user?.fullName ?? 'Unknown Associate', mobile: user?.mobile ?? null, email: user?.email ?? null,
         employer: employerNames.get(application.job.employerUserId) ?? 'Deleted / unavailable employer', company: application.job.company?.companyName ?? null,
         job: application.job.title, site: site?.siteName ?? null, work_location: location, employment_status: application.status, applied_at: iso(application.appliedAt),
         job_start: iso(application.job.startDate), job_end: iso(application.job.endDate), shift: application.job.shiftType, duty_hours: application.job.dutyHours,
         posted_salary: application.job.salaryAmount == null ? null : money(application.job.salaryAmount), payment_type: application.job.paymentType,
+        salary_revision: assignedSalary.salary_revision_version ?? null, agreed_gross: assignedSalary.gross_monthly ?? assignedSalary.gross_per_period ?? null,
+        agreed_net: assignedSalary.net_monthly ?? assignedSalary.net_per_period ?? null, agreed_annual_ctc: assignedSalary.annual_ctc ?? null, salary_assigned_at: iso(application.salaryAssignedAt),
         attendance_records: att?.count ?? 0, approved_attendance: (att?.statuses.approved ?? 0) + (att?.statuses.verified ?? 0),
         attendance_statuses: att ? Object.entries(att.statuses).map(([status, count]) => `${status}: ${count}`).join('; ') : null,
         recorded_hours: att ? att.hours.toFixed(2) : '0.00', first_attendance: att?.first?.toISOString().slice(0, 10) ?? null, last_attendance: att?.last?.toISOString().slice(0, 10) ?? null,
         completed_earnings: pay.completed?.amount ?? '0.00', processing_earnings: pay.processing?.amount ?? '0.00',
         payment_statuses: Object.entries(pay).map(([status, value]) => `${status}: ${value.count} / ${value.amount} GC`).join('; ') || null,
-        agreement_status: agreement?.status ?? null, agreement_number: agreement?.agreementNumber ?? null, agreement_from: agreement?.effectiveFrom?.toISOString().slice(0, 10) ?? null,
-        agreement_until: agreement?.effectiveUntil?.toISOString().slice(0, 10) ?? null, agreement_signed_at: iso(agreement?.signedAt) };
+        agreement_status: agreement?.status ?? null, agreement_number: agreement?.agreementNumber ?? null, agreement_version: agreement?.version ?? null, agreement_from: agreement?.effectiveFrom?.toISOString().slice(0, 10) ?? null,
+        agreement_until: agreement?.effectiveUntil?.toISOString().slice(0, 10) ?? null, agreement_generated_at: iso(agreement?.generatedAt), agreement_signed_at: iso(agreement?.signedAt) };
     }),
     summary: { employment_records: total, distinct_associates: distinct.length > 10000 ? null : distinct.length,
       current_employment_statuses: Object.fromEntries(statusGroups.map(group => [group.status, group._count._all])) },

@@ -144,3 +144,21 @@ export async function updateAgreement(id: string, updates: Record<string, unknow
   const { data } = await apiClient.patch(`/employer/agreements/${id}`, updates);
   return data;
 }
+
+export async function regenerateAgreement(applicationId: string, reason: string) {
+  const { data } = await apiClient.post('/employer/agreements/regenerate', { application_id: applicationId, reason });
+  return data;
+}
+
+async function agreementPdf(url: string, filename: string, inline = false) {
+  const { data } = await apiClient.get(url, { params: inline ? { disposition: 'inline' } : undefined, responseType: 'blob' });
+  const objectUrl = URL.createObjectURL(data);
+  if (inline) window.open(objectUrl, '_blank', 'noopener,noreferrer');
+  else { const link = document.createElement('a'); link.href = objectUrl; link.download = filename; link.click(); }
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+}
+
+export const downloadAgreement = (id: string, number: string, version: number, inline = false) => agreementPdf(`/employer/agreements/${id}/download`, `${number}-v${version}.pdf`, inline);
+export const listMyEmploymentAgreements = async () => (await apiClient.get('/guard/employment-agreements')).data ?? [];
+export const confirmMyEmploymentAgreement = async (id: string) => (await apiClient.patch(`/guard/employment-agreements/${id}/confirm`, { confirmation: true })).data;
+export const downloadMyEmploymentAgreement = (id: string, number: string, version: number, inline = false) => agreementPdf(`/guard/employment-agreements/${id}/download`, `${number}-v${version}.pdf`, inline);

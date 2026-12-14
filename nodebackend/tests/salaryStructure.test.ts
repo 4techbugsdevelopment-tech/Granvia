@@ -116,6 +116,10 @@ test('saving a job structure replaces normalized components and writes an audit 
       deleteMany: async () => { deleted = true; },
       createMany: async ({ data }: any) => { writes.push(...data); },
     },
+    jobSalaryRevision: {
+      findFirst: async () => null,
+      create: async ({ data }: any) => ({ id: 'revision-1', ...data }),
+    },
     jobSalaryAuditEvent: { create: async ({ data }: any) => { writes.push({ audit: data }); } },
   } as unknown as Prisma.TransactionClient;
   const result = await saveJobSalaryStructure(tx, 'job-1', 'employer-1', 'actor-1', { components: [component('BASIC_SALARY', 'Basic Salary', 'earning', { fixed_amount: '15000' })] });
@@ -163,6 +167,10 @@ test('Add Job accepts a Daily structure and persists its server-calculated gross
     },
     jobSalaryStructure: { upsert: async ({ create }: any) => ({ id: 'structure-1', ...create }) },
     jobSalaryComponent: { deleteMany: async () => ({}), createMany: async () => ({ count: 1 }) },
+    jobSalaryRevision: {
+      findFirst: async () => null,
+      create: async ({ data }: any) => ({ id: 'revision-1', ...data }),
+    },
     jobSalaryAuditEvent: { create: async () => ({ id: 'audit-1' }) },
     jobMinimumWageSnapshot: { updateMany: async () => ({}), create: async ({ data }: any) => ({ id: 'wage-snapshot-1', ...data }) },
     minimumWageComplianceAudit: { create: async () => ({ id: 'wage-audit-1' }) },

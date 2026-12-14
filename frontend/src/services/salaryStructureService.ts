@@ -10,7 +10,7 @@ export interface SalaryComponentDraft {
   applicability_min_gross: string | null; applicability_max_gross: string | null; monthly_cap: string | null;
   is_custom: boolean; sort_order: number; monthly_amount?: string;
 }
-export interface SalaryStructureDraft { components: SalaryComponentDraft[] }
+export interface SalaryStructureDraft { components: SalaryComponentDraft[]; effective_from?: string; change_reason?: string }
 export interface SalaryStructureRecord extends SalaryStructureDraft {
   id: string; gross_monthly: string; deductions_monthly: string; net_monthly: string;
   employer_contributions_monthly: string; employer_cost_monthly: string; annual_ctc: string;
@@ -33,17 +33,19 @@ export function createDefaultSalaryStructure(basic = ''): SalaryStructureDraft {
   const rows: SalaryComponentDraft[] = [
     component('BASIC_SALARY', 'Basic Salary', 'earning', { fixed_amount: basic, enabled: true, sort_order: 10 }),
     component('HRA', 'House Rent Allowance (HRA)', 'earning', { calculation_type: 'percentage', fixed_amount: null, percentage: '0', percentage_basis: 'basic_salary', sort_order: 20 }),
-    component('DA', 'Dearness Allowance (DA)', 'earning', { sort_order: 30 }), component('CONVEYANCE', 'Conveyance Allowance', 'earning', { sort_order: 40 }),
-    component('MEDICAL', 'Medical Allowance', 'earning', { sort_order: 50 }), component('SPECIAL', 'Special Allowance', 'earning', { sort_order: 60 }),
-    component('OVERTIME', 'Overtime Allowance', 'earning', { sort_order: 70 }), component('INCENTIVE_BONUS', 'Incentives / Bonus', 'earning', { sort_order: 80 }),
-    component('OTHER_ALLOWANCE', 'Other Allowances', 'earning', { sort_order: 90 }),
-    component('EMPLOYEE_PF', 'Employee Provident Fund (PF)', 'deduction', { calculation_type: 'percentage', fixed_amount: null, percentage: '0', percentage_basis: 'basic_salary', statutory_code: 'EMPLOYEE_PF', sort_order: 110 }),
-    component('EMPLOYEE_ESI', 'Employee ESI', 'deduction', { calculation_type: 'percentage', fixed_amount: null, percentage: '0', percentage_basis: 'gross_salary', statutory_code: 'EMPLOYEE_ESI', sort_order: 120 }),
+    component('DA', 'Dearness Allowance (DA)', 'earning', { sort_order: 30 }),
+    component('STATUTORY_BONUS', 'Statutory Bonus', 'earning', { calculation_type: 'percentage', fixed_amount: null, percentage: '8.33', percentage_basis: 'basic_salary', sort_order: 35 }),
+    component('LEAVE', 'Leave Component', 'earning', { calculation_type: 'percentage', fixed_amount: null, percentage: '8.22', percentage_basis: 'basic_salary', sort_order: 38 }),
+    component('CONVEYANCE', 'Conveyance Allowance', 'earning', { sort_order: 40 }), component('MEDICAL', 'Medical Allowance', 'earning', { sort_order: 50 }),
+    component('SPECIAL', 'Special Allowance', 'earning', { sort_order: 60 }), component('MOBILE_INTERNET', 'Mobile and Internet Allowance', 'earning', { sort_order: 65 }),
+    component('OVERTIME', 'Overtime Allowance', 'earning', { sort_order: 70 }), component('INCENTIVE_BONUS', 'Incentives / Bonus', 'earning', { sort_order: 80 }), component('OTHER_ALLOWANCE', 'Other Allowances', 'earning', { sort_order: 90 }),
+    component('EMPLOYEE_PF', 'Employee Provident Fund (PF)', 'deduction', { calculation_type: 'percentage', fixed_amount: null, percentage: '12', percentage_basis: 'basic_salary', statutory_code: 'EMPLOYEE_PF', sort_order: 110 }),
+    component('EMPLOYEE_ESI', 'Employee ESI', 'deduction', { calculation_type: 'percentage', fixed_amount: null, percentage: '0.75', percentage_basis: 'gross_salary', statutory_code: 'EMPLOYEE_ESI', sort_order: 120 }),
     component('PROFESSIONAL_TAX', 'Professional Tax', 'deduction', { statutory_code: 'PROFESSIONAL_TAX', sort_order: 130 }),
     component('TDS', 'TDS / Income Tax', 'deduction', { statutory_code: 'TDS', sort_order: 140 }), component('SALARY_ADVANCE', 'Salary Advance Recovery', 'deduction', { sort_order: 150 }),
     component('OTHER_DEDUCTION', 'Other Deductions', 'deduction', { sort_order: 160 }),
-    component('EMPLOYER_PF', 'Employer PF Contribution', 'employer_contribution', { calculation_type: 'percentage', fixed_amount: null, percentage: '0', percentage_basis: 'basic_salary', statutory_code: 'EMPLOYER_PF', sort_order: 210 }),
-    component('EMPLOYER_ESI', 'Employer ESI Contribution', 'employer_contribution', { calculation_type: 'percentage', fixed_amount: null, percentage: '0', percentage_basis: 'gross_salary', statutory_code: 'EMPLOYER_ESI', sort_order: 220 }),
+    component('EMPLOYER_PF', 'Employer PF Contribution', 'employer_contribution', { calculation_type: 'percentage', fixed_amount: null, percentage: '13', percentage_basis: 'basic_salary', statutory_code: 'EMPLOYER_PF', sort_order: 210 }),
+    component('EMPLOYER_ESI', 'Employer ESI Contribution', 'employer_contribution', { calculation_type: 'percentage', fixed_amount: null, percentage: '3.25', percentage_basis: 'gross_salary', statutory_code: 'EMPLOYER_ESI', sort_order: 220 }),
     component('EMPLOYER_STATUTORY', 'Other Employer Statutory Costs', 'employer_contribution', { sort_order: 230 }),
   ];
   return { components: rows };

@@ -7,7 +7,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   BarChart3, Briefcase, Building2, CalendarCheck, CheckCircle, ClipboardList,
   CreditCard, FileText, Handshake, LayoutDashboard, LogOut, MapPin, Menu, MessageSquare,
-  Plus, Search, Settings, ShieldCheck, UserCheck, Wallet, X, XCircle, ExternalLink,
+  Plus, Search, Settings, UserCheck, Wallet, X, XCircle, ExternalLink,
   UsersRound, ArrowLeft, RefreshCw, Landmark,
 } from 'lucide-react';
 import NotificationBell from '../components/NotificationBell';
@@ -30,7 +30,7 @@ import { createEmployerWalletRechargeRequest, getEmployerWallet, listEmployerWal
 import {
   listInterviewRequests, updateInterviewRequest,
   listJobOffers, createJobOffer, updateJobOffer,
-  listAgreements, createAgreement, updateAgreement,
+  listAgreements, updateAgreement, downloadAgreement,
   type InterviewRequestRecord,
 } from '../services/hiringService';
 import { getAssociateContact, type DiscoveryContactResponse } from '../services/associateDiscoveryService';
@@ -2494,6 +2494,7 @@ function JobsPage({ employer: _employer, company, onChanged, onCreate, initialEd
               </div>
               <div className="mt-4 overflow-x-auto"><table className="min-w-full text-sm"><thead><tr className="border-b text-left text-gray-500"><th className="p-2">Component</th><th className="p-2">Category</th><th className="p-2">Calculation</th><th className="p-2 text-right">{viewingJob.payment_type}</th></tr></thead><tbody>{viewingJob.salary_structure.components.filter((row: any) => row.enabled).map((row: any) => <tr key={row.id ?? row.code} className="border-b"><td className="p-2 font-medium">{row.name}</td><td className="p-2 capitalize">{String(row.category).replace('_', ' ')}</td><td className="p-2">{row.calculation_type === 'percentage' ? `${row.percentage}% of ${String(row.percentage_basis).replaceAll('_', ' ')}` : 'Fixed'}</td><td className="p-2 text-right">{row.monthly_amount} 🪙</td></tr>)}</tbody></table></div>
             </> : <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Historical salary record: gross {viewingJob.salary_amount} 🪙. No component breakdown is stored for this job.</div>}
+            {!!viewingJob.salary_revisions?.length && <div className="mt-6"><h4 className="mb-2 font-bold text-gray-900">Salary Revision History</h4><p className="mb-3 text-xs text-gray-500">Effective-dated snapshots remain fixed for historical employment records.</p><div className="overflow-x-auto"><table className="min-w-full text-sm"><thead><tr className="border-b text-left text-gray-500"><th className="p-2">Version</th><th className="p-2">Effective period</th><th className="p-2 text-right">Gross</th><th className="p-2 text-right">Net</th><th className="p-2 text-right">Employer cost</th><th className="p-2">Reason</th></tr></thead><tbody>{viewingJob.salary_revisions.map((revision: any) => <tr key={revision.id} className="border-b"><td className="p-2 font-semibold">v{revision.version}</td><td className="p-2">{String(revision.effective_from).slice(0, 10)} to {revision.effective_until ? String(revision.effective_until).slice(0, 10) : 'Current'}</td><td className="p-2 text-right">{revision.gross_amount} 🪙</td><td className="p-2 text-right">{revision.net_amount} 🪙</td><td className="p-2 text-right">{revision.employer_cost} 🪙</td><td className="p-2">{revision.change_reason || '--'}</td></tr>)}</tbody></table></div></div>}
             {viewingJob.minimum_wage_snapshots?.[0] && <div className={`mt-5 rounded-xl border p-4 text-sm ${viewingJob.minimum_wage_snapshots[0].compliance_status === 'COMPLIANT' ? 'border-green-200 bg-green-50 text-green-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}><h4 className="font-bold">Minimum Wage</h4><p className="mt-1">{String(viewingJob.minimum_wage_snapshots[0].compliance_status).replaceAll('_',' ')} · {String(viewingJob.minimum_wage_snapshots[0].resolution_status).replaceAll('_',' ')}{viewingJob.minimum_wage_snapshots[0].applied_wage_floor ? ` · Required ${viewingJob.minimum_wage_snapshots[0].applied_wage_floor} 🪙` : ''}{viewingJob.minimum_wage_snapshots[0].shortfall && Number(viewingJob.minimum_wage_snapshots[0].shortfall) > 0 ? ` · Shortfall ${viewingJob.minimum_wage_snapshots[0].shortfall} 🪙` : ''}</p></div>}
             {viewingJob.description && <div className="mt-5"><h4 className="font-bold text-gray-900">Description</h4><p className="mt-1 whitespace-pre-wrap text-sm text-gray-600">{viewingJob.description}</p></div>}
           </div>
@@ -3134,32 +3135,6 @@ function AgreementsPage({ employer: _employer, company, onChanged }: { employer:
     });
   }, [company.id]);
 
-  const acceptOffer = async (offer: any) => {
-    await updateJobOffer(offer.id, { status: 'accepted' });
-    await createAgreement({
-      offer_id: offer.id,
-      job_id: offer.job_id,
-      guard_user_id: offer.guard_user_id,
-      company_id: company.id,
-      site_id: offer.site_id,
-      terms: {
-        salary: offer.offered_salary,
-        duty_hours: offer.duty_hours,
-        start_date: offer.start_date,
-        summary: offer.terms_summary,
-      },
-      employer_confirmation_status: 'pending',
-      guard_confirmation_status: 'pending',
-      platform_confirmation_status: 'pending',
-      status: 'pending',
-    });
-    Promise.all([listJobOffers(company.id).catch(() => []), listAgreements(company.id).catch(() => [])]).then(([o, a]) => {
-      setOffers(o ?? []);
-      setAgreements(a ?? []);
-    });
-    onChanged();
-  };
-
   return (
     <div className="p-6 space-y-5">
       <Card className="p-5">
@@ -3173,7 +3148,7 @@ function AgreementsPage({ employer: _employer, company, onChanged }: { employer:
               <Td>{offer.shift_type}</Td>
               <Td>{statusBadge(offer.status)}</Td>
               <Td>
-                {offer.status === 'sent' && <button onClick={() => acceptOffer(offer)} className="table-action tone-green">Mark Accepted</button>}
+                {offer.status === 'sent' && <span className="text-xs text-amber-700">Awaiting Associate decision</span>}
                 <button onClick={async () => { await updateJobOffer(offer.id, { status: 'cancelled' }); listJobOffers(company.id).then(setOffers).catch(console.error); onChanged(); }} className="table-action tone-red">Cancel</button>
               </Td>
             </tr>
@@ -3183,15 +3158,17 @@ function AgreementsPage({ employer: _employer, company, onChanged }: { employer:
       </Card>
       <Card className="p-5">
         <h2 className="font-bold text-gray-900 mb-4">Agreements / Onboarding</h2>
-        <DataTable headers={['Associate', 'Job', 'Terms', 'Status', 'Actions']}>
+        <DataTable headers={['Associate', 'Job', 'Version / Salary', 'Confirmation', 'Actions']}>
           {agreements.map((ag: any) => (
             <tr key={ag.id} className="border-b border-gray-50">
-              <Td>{ag.guard_profiles?.full_name ?? 'Associate'}</Td>
-              <Td>{ag.job_posts?.title}</Td>
-              <Td>{(ag.terms as any)?.summary ?? '--'}</Td>
-              <Td>{statusBadge(ag.status)}</Td>
+              <Td>{ag.guard_profile?.full_name ?? ag.guard_profiles?.full_name ?? 'Associate'}<div className="text-xs text-gray-400">{ag.guard_profile?.employee_id ?? ''}</div></Td>
+              <Td>{ag.job?.title ?? ag.job_posts?.title}</Td>
+              <Td>v{ag.version ?? 1}<div className="text-xs text-gray-500">Gross: {ag.employment_snapshot?.salary?.gross_monthly ?? ag.employment_snapshot?.salary?.gross_per_period ?? '--'} 🪙</div></Td>
+              <Td>{statusBadge(ag.status)}<div className="text-xs text-gray-400">Employer: {ag.employer_confirmation_status} · Associate: {ag.guard_confirmation_status}</div></Td>
               <Td>
-                <button onClick={async () => { await updateAgreement(ag.id, { employer_confirmation_status: 'confirmed', status: 'confirmed' }); listAgreements(company.id).then(setAgreements).catch(console.error); onChanged(); }} className="table-action tone-green">Confirm</button>
+                <button onClick={() => void downloadAgreement(ag.id, ag.agreement_number, ag.version ?? 1, true)} className="table-action tone-blue">Preview PDF</button>
+                <button onClick={() => void downloadAgreement(ag.id, ag.agreement_number, ag.version ?? 1)} className="table-action">Download</button>
+                {ag.employer_confirmation_status !== 'confirmed' && ag.status !== 'superseded' && <button onClick={async () => { await updateAgreement(ag.id, { employer_confirmation_status: 'confirmed' }); listAgreements(company.id).then(setAgreements).catch(console.error); onChanged(); }} className="table-action tone-green">Confirm</button>}
               </Td>
             </tr>
           ))}
