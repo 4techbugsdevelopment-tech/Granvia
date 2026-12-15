@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validDashboardCoordinate } from '../src/controllers/dashboardOverviewController';
+import { buildDashboardAreaStats, dashboardScopeForEmployer, validDashboardCoordinate } from '../src/controllers/dashboardOverviewController';
 import { notificationDestinationPage } from '../src/controllers/notificationController';
 
 test('dashboard map accepts valid non-zero coordinates and rejects invalid coordinates', () => {
@@ -9,6 +9,24 @@ test('dashboard map accepts valid non-zero coordinates and rejects invalid coord
   assert.equal(validDashboardCoordinate(0, -90, 90), false);
   assert.equal(validDashboardCoordinate(null, -90, 90), false);
   assert.equal(validDashboardCoordinate(181, -180, 180), false);
+});
+
+test('employer dashboard scope is always tied to the authenticated employer id', () => {
+  assert.deepEqual(dashboardScopeForEmployer('employer-123'), { employerUserId: 'employer-123' });
+});
+
+test('shared dashboard area statistics aggregate associates and jobs with the same contract', () => {
+  assert.deepEqual(
+    buildDashboardAreaStats(
+      [{ city: 'Delhi' }, { city: 'Delhi' }, { city: 'Noida' }],
+      [{ site: { city: 'Delhi' } }, { site: { city: 'Gurugram' } }],
+    ),
+    [
+      { city: 'Delhi', associates: 2, jobs: 1 },
+      { city: 'Gurugram', associates: 0, jobs: 1 },
+      { city: 'Noida', associates: 1, jobs: 0 },
+    ],
+  );
 });
 
 test('notification destinations stay within role-appropriate modules', () => {

@@ -1,7 +1,6 @@
 import ReleaseAttachments from '../components/ReleaseAttachments';
 import { exitAdminEmployerAccess } from '../lib/adminEmployerAccess';
 import EmployerReportingHub from './EmployerReportingHub';
-import { useHiringRefresh } from '../hooks/useHiringRefresh';
 import { Children, isValidElement, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -24,7 +23,7 @@ import { listMyCompanies, createCompany, updateCompany, deleteCompany } from '..
 import { listCompanySites, createCompanySite, updateCompanySite, deleteCompanySite } from '../services/siteService';
 import { listEmployerJobs, createJobPost, updateJobPost, deleteJobPost } from '../services/jobService';
 import { listEmployerApplications, updateApplicationStatus, declareAssociateAadhaar, scheduleApplicationInterview, decideLeaveRequest, releaseHiredAssociate } from '../services/applicationService';
-import { getEmployerAttendanceOptions, getEmployerAttendancePage, listEmployerAttendance, listEmployerAttendanceRequests, updateAttendanceRequestStatus, updateAttendanceStatus } from '../services/attendanceService';
+import { getEmployerAttendanceOptions, getEmployerAttendancePage, listEmployerAttendanceRequests, updateAttendanceRequestStatus, updateAttendanceStatus } from '../services/attendanceService';
 import { listEmployerPayments, listEmployerInvoices, createPaymentRecord, requestCashPaymentOtp, confirmCashPaymentOtp } from '../services/paymentService';
 import { createEmployerWalletRechargeRequest, getEmployerWallet, listEmployerWalletRechargeRequests, listWalletTransactions, type WalletRechargeRequest } from '../services/walletService';
 import {
@@ -57,10 +56,8 @@ import { addError, moneyError } from '../lib/formValidation';
 import { companyLogoUrl, employerLogoUrl, previewUrl } from '../lib/fileUrls';
 import SalaryStructurePanel, { validateSalaryDraft, type SalaryPaymentFrequency } from '../components/salary/SalaryStructurePanel';
 import MinimumWagePanel from '../components/salary/MinimumWagePanel';
-import DashboardTransactions from '../components/dashboard/DashboardTransactions';
-import AdminOverviewMap from '../components/map/AdminOverviewMap';
-import { getEmployerDashboardOverview, type DashboardActivity } from '../services/dashboardOverviewService';
-import { formatGC } from '../components/currency/CurrencyAmount';
+import RoleDashboard, { type DashboardSection } from '../components/dashboard/RoleDashboard';
+import { getEmployerDashboardOverview, type DashboardActivity, type DashboardOverview } from '../services/dashboardOverviewService';
 import { createDefaultSalaryStructure, salaryDraftFromRecord, type SalaryStructureDraft } from '../services/salaryStructureService';
 import AttendanceAssociateCell from '../components/attendance/AttendanceAssociateCell';
 
@@ -200,7 +197,7 @@ export default function EmployerApp({ onLogout, layout = 'desktop' }: EmployerAp
 
   const renderPage = () => {
     switch (currentPage) {
-      case 'dashboard':   return <EmployerDashboard employer={employer} company={activeCompany} companies={companies} key={refresh} onNavigate={setPage} />;
+      case 'dashboard':   return <EmployerDashboard employer={employer} key={refresh} onNavigate={setPage} />;
       case 'profile':     return <EmployerProfile employer={employer} activeCompany={activeCompany} key={refresh} onChanged={reload} />;
       case 'aadhaar':     return <EmailOtpAadhaarPage key={refresh} onChanged={reload} onVerified={() => { reload(); setPage('dashboard'); }} />;
       case 'team':        return <TeamPage key={refresh} />;
@@ -348,37 +345,6 @@ function Card({ children, className = '' }: { children: React.ReactNode; classNa
   return <div className={`rounded-2xl bg-white shadow-sm border border-gray-100 ${className}`}>{children}</div>;
 }
 
-function MetricCard({ label, value, icon, color, onClick }: { label: string; value: React.ReactNode; icon: React.ReactNode; color: string; onClick?: () => void }) {
-  const content = (
-    <>
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-xs text-gray-400 font-semibold uppercase">{label}</p>
-          <div className="text-2xl font-bold mt-2" style={{ color }}>{value}</div>
-        </div>
-        <div className="w-11 h-11 rounded-xl flex items-center justify-center" style={{ background: `${color}14`, color }}>{icon}</div>
-      </div>
-    </>
-  );
-
-  if (onClick) {
-    return (
-      <motion.button
-        type="button"
-        onClick={onClick}
-        whileHover={{ y: -3, scale: 1.01 }}
-        whileTap={{ scale: 0.98 }}
-        aria-label={`Open ${label}`}
-        className="w-full rounded-2xl border border-gray-100 bg-white p-5 text-left shadow-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
-      >
-        {content}
-      </motion.button>
-    );
-  }
-
-  return <Card className="p-5">{content}</Card>;
-}
-
 function DataTable({ headers, children }: { headers: string[]; children: React.ReactNode }) {
   const layout = useAppLayout();
   const rows = Children.toArray(children);
@@ -520,36 +486,47 @@ function StaticInfoPage({ title }: { title: string }) {
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 
-function EmployerDashboard({ employer, company, companies, onNavigate }: { employer: EmployerInfo; company: any; companies: any[]; onNavigate: (p: EmployerPage) => void }) {
-  const [jobs, setJobs] = useState<any[]>([]);
-  const [apps, setApps] = useState<any[]>([]);
+const employerDashboardPage: Record<DashboardSection, EmployerPage> = {
+  associates: 'applicants',
+  organizations: 'companies',
+  jobs: 'jobs',
+  attendance: 'attendance',
+  applications: 'applicants',
+  approvals: 'jobs',
+  sites: 'sites',
+};
+
+const employerActivityPage: Record<DashboardActivity['type'], EmployerPage> = {
+  job: 'jobs',
+  hire: 'applicants',
+  application: 'applicants',
+  interview: 'interviews',
+  attendance: 'attendance',
+  site: 'sites',
+  company: 'companies',
+};
+
+function EmployerDashboard({ employer, onNavigate }: { employer: EmployerInfo; onNavigate: (p: EmployerPage) => void }) {
   const [wallet, setWallet] = useState<any>(null);
   const [showDepositAlert, setShowDepositAlert] = useState(false);
-  const [attendance, setAttendance] = useState<any[]>([]);
-  const [payments, setPayments] = useState<any[]>([]);
-  const [sites, setSites] = useState<any[]>([]);
-  const [activities, setActivities] = useState<DashboardActivity[]>([]);
+  const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    const cid = company?.id;
+    setLoading(true);
+    setError('');
     Promise.all([
-      listEmployerJobs(cid).catch(() => []),
-      listEmployerApplications(cid).catch(() => []),
       getEmployerWallet().catch(() => null),
-      listEmployerAttendance(cid).catch(() => []),
-      listEmployerPayments(cid).catch(() => []),
-      getEmployerDashboardOverview().catch(() => ({ sites: [], activities: [] })),
-    ]).then(([j, a, w, at, p, overview]) => {
-      setJobs(j ?? []);
-      setApps(a ?? []);
-      setWallet(w);
-      setAttendance(at ?? []);
-      setPayments(p ?? []);
-      setSites(overview.sites ?? []);
-      setActivities(overview.activities ?? []);
-    }).finally(() => setLoading(false));
-  }, [company?.id]);
+      getEmployerDashboardOverview(),
+    ])
+      .then(([nextWallet, nextOverview]) => {
+        setWallet(nextWallet);
+        setOverview(nextOverview);
+      })
+      .catch(cause => setError(cause?.response?.data?.message || cause.message || 'Unable to load dashboard.'))
+      .finally(() => setLoading(false));
+  }, []);
 
   useEffect(() => {
     if (!loading && wallet && Number(wallet.deposit_balance ?? 0) < 10000) {
@@ -557,33 +534,8 @@ function EmployerDashboard({ employer, company, companies, onNavigate }: { emplo
     }
   }, [loading, wallet]);
 
-  useHiringRefresh(async () => {
-    const [nextApps, nextJobs] = await Promise.all([listEmployerApplications(company?.id), listEmployerJobs(company?.id)]);
-    setApps(nextApps ?? []);
-    setJobs(nextJobs ?? []);
-  });
-
-  if (companies.length === 0) {
-    return (
-      <div className="p-6">
-        <Card className="p-8 text-center">
-          <Building2 size={42} className="mx-auto mb-3 text-amber-600" />
-          <h2 className="text-xl font-bold text-gray-900">Create your first company to start posting jobs.</h2>
-          <button onClick={() => onNavigate('companies')} className="mt-5 px-5 py-3 rounded-xl text-sm font-semibold text-white" style={{ background: '#0f1e3c' }}>Add Company</button>
-        </Card>
-      </div>
-    );
-  }
-
-  if (loading) return <LoadingState />;
-
-  const activeJobs = jobs.filter(j => j.status === 'active');
-  const selectedApps = apps.filter(a => ['selected', 'offer_sent', 'accepted', 'joined', 'hired', 'leave_requested'].includes(a.status?.toLowerCase()));
-  const pendingAttendance = attendance.filter(a => a.status === 'pending_verification');
-  const pendingPayments = payments.filter(p => p.payment_status === 'pending');
-
   return (
-    <div className="p-6 space-y-5">
+    <>
       {showDepositAlert && (
         <div className="fixed inset-0 z-[90] grid place-items-center bg-black/40 p-4" onClick={() => setShowDepositAlert(false)}>
           <motion.div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl" initial={{ scale: 0.96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} onClick={event => event.stopPropagation()}>
@@ -601,75 +553,18 @@ function EmployerDashboard({ employer, company, companies, onNavigate }: { emplo
           </motion.div>
         </div>
       )}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-bold" style={{ color: '#0f1e3c' }}>Employer Dashboard</h2>
-          <p className="text-sm text-gray-500">{company?.company_name ?? 'All companies'} overview</p>
-        </div>
-        <button onClick={() => onNavigate('jobs')} className="px-4 py-2.5 rounded-xl text-sm font-semibold text-white flex items-center gap-2" style={{ background: '#0f1e3c' }}>
-          <Briefcase size={16} /> Manage Jobs
-        </button>
-      </div>
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-        <MetricCard label="Total Jobs"          value={jobs.length}          icon={<Briefcase size={20} />}      color="#0f1e3c" onClick={() => onNavigate('jobs')} />
-        <MetricCard label="Total Companies"     value={companies.length}     icon={<Building2 size={20} />}      color="#334155" onClick={() => onNavigate('companies')} />
-        <MetricCard label="Active Companies"    value={companies.filter(c => c.account_status === 'active').length} icon={<CheckCircle size={20} />} color="#166534" onClick={() => onNavigate('companies')} />
-        <MetricCard label="Total Sites"         value={sites.length}         icon={<MapPin size={20} />}         color="#1d4ed8" onClick={() => onNavigate('sites')} />
-        <MetricCard label="Active Jobs"         value={activeJobs.length}    icon={<CheckCircle size={20} />}    color="#166534" onClick={() => onNavigate('jobs')} />
-        <MetricCard label="Applicants"          value={apps.length}          icon={<ClipboardList size={20} />}  color="#1d4ed8" onClick={() => onNavigate('applicants')} />
-        <MetricCard label="Selected Associates" value={selectedApps.length}  icon={<UserCheck size={20} />}      color="#0f766e" onClick={() => onNavigate('applicants')} />
-        <MetricCard label="Pending Attendance"  value={pendingAttendance.length} icon={<CalendarCheck size={20} />} color="#854d0e" onClick={() => onNavigate('attendance')} />
-        <MetricCard label="Pending Payments"    value={pendingPayments.length}   icon={<CreditCard size={20} />}    color="#7c2d12" onClick={() => onNavigate('payments')} />
-        <MetricCard label="Wallet Balance"      value={formatGC(wallet?.balance ?? 0)} icon={<Wallet size={20} />} color="#065f46" onClick={() => onNavigate('wallet')} />
-        <MetricCard label="Deposited Balance"   value={formatGC(wallet?.deposit_balance ?? 0)} icon={<Wallet size={20} />} color="#0f766e" onClick={() => onNavigate('wallet')} />
-        <MetricCard label="Closed Jobs"         value={jobs.filter(j => j.status === 'closed').length} icon={<XCircle size={20} />} color="#7c2d12" onClick={() => onNavigate('jobs')} />
-      </div>
-      <DashboardTransactions role="employer" onOpenUser={(type) => onNavigate(type === 'associate' ? 'applicants' : 'profile')} />
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)]">
-        <Card className="p-5">
-          <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
-            <div><h3 className="font-bold text-gray-900">Registered Sites Map</h3><p className="mt-1 text-xs text-gray-500">All sites owned by this employer account. Click a marker for company, address, allocation count, and status.</p></div>
-            <span className="text-xs text-gray-400">{sites.filter(site => site.has_valid_coordinates).length} mapped · {sites.filter(site => !site.has_valid_coordinates).length} missing coordinates</span>
-          </div>
-          <AdminOverviewMap sites={sites} mapHeight={390} />
-        </Card>
-        <Card className="p-5">
-          <div className="mb-4 flex items-center justify-between gap-2"><div><h3 className="font-bold text-gray-900">Recent Activity</h3><p className="mt-1 text-xs text-gray-500">Operational changes across your authorized data.</p></div><RefreshCw size={16} className="text-gray-400" /></div>
-          <div className="max-h-[390px] space-y-2 overflow-y-auto pr-1">
-            {activities.map(activity => <button key={activity.id} type="button" onClick={() => onNavigate(activity.destination.page as EmployerPage)} className="w-full rounded-xl border border-gray-100 p-3 text-left hover:border-blue-200 hover:bg-blue-50/40"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs font-semibold text-gray-800">{activity.description}</p>{activity.associated_user && <p className="mt-1 text-[11px] text-gray-500">{activity.associated_user}</p>}</div>{statusBadge(activity.status)}</div><p className="mt-1 text-[10px] text-gray-400">{new Date(activity.occurred_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true })}</p></button>)}
-            {activities.length === 0 && <EmptyState text="No recent activity" />}
-          </div>
-        </Card>
-      </div>
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <Card className="p-5">
-          <h3 className="font-bold text-gray-900 mb-4">Recent Applications</h3>
-          {apps.slice(0, 6).map((app: any) => (
-            <div key={app.id} className="flex items-center justify-between py-3 border-b border-gray-50 last:border-0">
-              <div>
-                <p className="text-sm font-semibold text-gray-800">{app.guard_profiles?.full_name ?? 'Associate'}</p>
-                <p className="text-xs text-gray-400">{app.job_posts?.title} · {new Date(app.applied_at).toLocaleDateString('en-IN')}</p>
-              </div>
-              {statusBadge(app.status)}
-            </div>
-          ))}
-          {apps.length === 0 && <EmptyState text="No applications yet" />}
-        </Card>
-        <Card className="p-5">
-          <h3 className="font-bold text-gray-900 mb-4">Upcoming Active Jobs</h3>
-          {activeJobs.slice(0, 5).map((job: any) => (
-            <div key={job.id} className="flex items-center justify-between py-3 border-b border-gray-50 last:border-0">
-              <div>
-                <p className="text-sm font-semibold text-gray-800">{job.title}</p>
-                <p className="text-xs text-gray-400">{job.company_sites?.site_name} · {job.shift_type} · {job.duty_hours}</p>
-              </div>
-              {statusBadge(job.status)}
-            </div>
-          ))}
-          {activeJobs.length === 0 && <EmptyState text="No active jobs" />}
-        </Card>
-      </div>
-    </div>
+      <RoleDashboard
+        role="employer"
+        userName={employer.contactPersonName || employer.email}
+        organizationLabel="Companies"
+        overview={overview}
+        loading={loading}
+        error={error}
+        onNavigate={section => onNavigate(employerDashboardPage[section])}
+        onOpenActivity={activity => onNavigate(employerActivityPage[activity.type])}
+        onOpenUser={type => onNavigate(type === 'associate' ? 'applicants' : 'profile')}
+      />
+    </>
   );
 }
 

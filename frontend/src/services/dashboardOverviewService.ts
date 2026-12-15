@@ -29,12 +29,34 @@ export type DashboardActivity = {
   destination: { page: string; record_id: string };
 };
 
-export async function getEmployerDashboardOverview(): Promise<{ sites: DashboardSite[]; activities: DashboardActivity[] }> {
+export type DashboardOverview = {
+  sites: DashboardSite[];
+  activities: DashboardActivity[];
+  metrics: {
+    total_associates: number;
+    active_associates: number;
+    organizations: number;
+    jobs_posted: number;
+    open_positions: number;
+    attendance_today: number;
+    applications: number;
+    pending_approvals: number;
+  };
+  area_stats: Array<{ city: string; associates: number; jobs: number }>;
+  associate_status: {
+    active: number;
+    blocked: number;
+    fully_verified: number;
+    pending_verification: number;
+  };
+};
+
+export async function getEmployerDashboardOverview(): Promise<DashboardOverview> {
   const { data } = await apiClient.get('/employer/dashboard/overview');
   return data;
 }
 
-export async function getAdminDashboardOverview(): Promise<{ sites: DashboardSite[] }> {
+export async function getAdminDashboardOverview(): Promise<DashboardOverview> {
   const { data } = await apiClient.get('/admin/dashboard/overview');
   return data;
 }

@@ -5,7 +5,115 @@ import { hasValidCoordinates, validCoordinate } from '../utils/coordinates';
 
 type SiteScope = { employerUserId?: string };
 
+type DashboardAreaAssociate = { city: string | null };
+type DashboardAreaJob = { site: { city: string | null } | null };
+
 export const validDashboardCoordinate = validCoordinate;
+
+export function dashboardScopeForEmployer(employerUserId: string): SiteScope {
+  return { employerUserId };
+}
+
+export function buildDashboardAreaStats(associates: DashboardAreaAssociate[], jobs: DashboardAreaJob[]) {
+  const cities = new Map<string, { associates: number; jobs: number }>();
+  for (const associate of associates) {
+    const city = associate.city?.trim() || 'Unknown';
+    const current = cities.get(city) ?? { associates: 0, jobs: 0 };
+    current.associates += 1;
+    cities.set(city, current);
+  }
+  for (const job of jobs) {
+    const city = job.site?.city?.trim() || 'Unknown';
+    const current = cities.get(city) ?? { associates: 0, jobs: 0 };
+    current.jobs += 1;
+    cities.set(city, current);
+  }
+  return [...cities.entries()]
+    .map(([city, totals]) => ({ city, ...totals }))
+    .sort((left, right) => (right.associates + right.jobs) - (left.associates + left.jobs) || left.city.localeCompare(right.city))
+    .slice(0, 5);
+}
+
+function indiaTodayDate() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value ?? '';
+  return new Date(`${value('year')}-${value('month')}-${value('day')}T00:00:00.000Z`);
+}
+
+async function dashboardSummary(scope: SiteScope) {
+  const employerScoped = Boolean(scope.employerUserId);
+  const [jobs, applications, applicationCount, attendanceToday, organizationCount] = await Promise.all([
+    prisma.jobPost.findMany({
+      where: scope,
+      select: { id: true, status: true, guardsRequired: true, site: { select: { city: true } } },
+    }),
+    employerScoped
+      ? prisma.jobApplication.findMany({
+          where: scope,
+          select: { guardUserId: true, status: true },
+        })
+      : Promise.resolve([]),
+    prisma.jobApplication.count({ where: scope }),
+    prisma.attendanceRecord.count({ where: { ...scope, attendanceDate: indiaTodayDate() } }),
+    employerScoped
+      ? prisma.employerCompany.count({ where: scope })
+      : prisma.user.count({ where: { role: 'employer' } }),
+  ]);
+
+  const workforceIds = employerScoped
+    ? [...new Set(applications
+        .filter(application => (HIRED_APPLICATION_STATUSES as readonly string[]).includes(application.status))
+        .map(application => application.guardUserId))]
+    : null;
+  const associates = await prisma.user.findMany({
+    where: employerScoped
+      ? { role: 'guard', id: { in: workforceIds ?? [] } }
+      : { role: 'guard' },
+    select: {
+      id: true,
+      accountStatus: true,
+      guardProfile: {
+        select: {
+          city: true,
+          aadhaarStatus: true,
+          policeVerificationStatus: true,
+        },
+      },
+    },
+  });
+  const verifiedAssociates = associates.filter(associate =>
+    associate.guardProfile?.aadhaarStatus.toLowerCase() === 'verified'
+    && associate.guardProfile?.policeVerificationStatus.toLowerCase() === 'verified');
+  const activeJobs = jobs.filter(job => job.status.toLowerCase() === 'active');
+
+  return {
+    metrics: {
+      total_associates: associates.length,
+      active_associates: associates.filter(associate => associate.accountStatus.toLowerCase() === 'active').length,
+      organizations: organizationCount,
+      jobs_posted: jobs.length,
+      open_positions: activeJobs.reduce((total, job) => total + Math.max(0, job.guardsRequired ?? 0), 0),
+      attendance_today: attendanceToday,
+      applications: applicationCount,
+      pending_approvals: jobs.filter(job => job.status.toLowerCase() === 'pending_approval').length,
+    },
+    area_stats: buildDashboardAreaStats(
+      associates.map(associate => ({ city: associate.guardProfile?.city ?? null })),
+      jobs,
+    ),
+    associate_status: {
+      active: associates.filter(associate => associate.accountStatus.toLowerCase() === 'active').length,
+      blocked: associates.filter(associate => associate.accountStatus.toLowerCase() === 'blocked').length,
+      fully_verified: verifiedAssociates.length,
+      pending_verification: associates.length - verifiedAssociates.length,
+    },
+  };
+}
 
 async function siteOverview(scope: SiteScope) {
   const sites = await prisma.companySite.findMany({
@@ -86,8 +194,7 @@ async function siteOverview(scope: SiteScope) {
   });
 }
 
-async function employerActivities(employerUserId: string) {
-  const scope = { employerUserId };
+async function dashboardActivities(scope: SiteScope) {
   const [jobs, applications, interviews, attendance, sites, companies] = await Promise.all([
     prisma.jobPost.findMany({
       where: scope,
@@ -204,15 +311,22 @@ async function employerActivities(employerUserId: string) {
 
 /** GET /employer/dashboard/overview */
 export async function employerOverview(req: Request, res: Response) {
-  const employerUserId = req.user!.id;
-  const [sites, activities] = await Promise.all([
-    siteOverview({ employerUserId }),
-    employerActivities(employerUserId),
+  const scope = dashboardScopeForEmployer(req.user!.id);
+  const [sites, activities, summary] = await Promise.all([
+    siteOverview(scope),
+    dashboardActivities(scope),
+    dashboardSummary(scope),
   ]);
-  return res.json({ sites, activities });
+  return res.json({ sites, activities, ...summary });
 }
 
 /** GET /admin/dashboard/overview */
 export async function adminOverview(_req: Request, res: Response) {
-  return res.json({ sites: await siteOverview({}) });
+  const scope = {};
+  const [sites, activities, summary] = await Promise.all([
+    siteOverview(scope),
+    dashboardActivities(scope),
+    dashboardSummary(scope),
+  ]);
+  return res.json({ sites, activities, ...summary });
 }
