@@ -34,12 +34,67 @@ BEGIN TRY
 
     IF OBJECT_ID('dbo.guard_profile_employee_number_seq', 'SO') IS NULL
     BEGIN
-        DECLARE @create_sequence_sql NVARCHAR(MAX) =
-            N'CREATE SEQUENCE [dbo].[guard_profile_employee_number_seq] AS BIGINT START WITH '
-            + CONVERT(NVARCHAR(30), @next_employee_number)
-            + N' INCREMENT BY 1 MINVALUE 1 NO CYCLE CACHE 50;';
+        DECLARE @create_sequence_sql NVARCHAR(MAX);
+        SET @create_sequence_sql = CONCAT(
+            N'CREATE SEQUENCE [dbo].[guard_profile_employee_number_seq] AS BIGINT START WITH ',
+            @next_employee_number,
+            N' INCREMENT BY 1 MINVALUE 1 NO CYCLE CACHE 50;'
+        );
 
         EXEC sys.sp_executesql @create_sequence_sql;
+    END;
+
+    -- SQL Server blocks ALTER COLUMN while a default constraint depends on it.
+    -- Drop a prior/partial-run constraint first, then recreate it after the
+    -- backfilled column has been made NOT NULL.
+    IF EXISTS (
+        SELECT 1
+        FROM sys.default_constraints
+        WHERE [parent_object_id] = OBJECT_ID('guard_profiles')
+          AND [name] = 'guard_profiles_employee_number_df'
+    )
+    BEGIN
+        EXEC sys.sp_executesql N'ALTER TABLE [dbo].[guard_profiles] DROP CONSTRAINT [guard_profiles_employee_number_df];';
+    END;
+
+    EXEC sys.sp_executesql N'
+        IF EXISTS (
+            SELECT 1
+            FROM [dbo].[guard_profiles]
+            WHERE [employee_number] IS NULL OR [employee_number] < 1
+        )
+            THROW 51000, ''Associate employee number backfill did not complete.'', 1;';
+
+    IF EXISTS (
+        SELECT 1
+        FROM sys.columns
+        WHERE [object_id] = OBJECT_ID('guard_profiles')
+          AND [name] = 'employee_number'
+          AND [is_nullable] = 1
+    )
+    BEGIN
+        -- MAX/WHERE during the backfill can create _WA_Sys auto statistics.
+        -- SQL Server treats those as dependencies and refuses ALTER COLUMN.
+        DECLARE @drop_auto_stats_sql NVARCHAR(MAX) = N'';
+        SELECT @drop_auto_stats_sql = @drop_auto_stats_sql
+            + N'DROP STATISTICS [dbo].[guard_profiles].' + QUOTENAME([stats].[name]) + N';'
+        FROM sys.stats AS [stats]
+        INNER JOIN sys.stats_columns AS [stats_column]
+            ON [stats_column].[object_id] = [stats].[object_id]
+           AND [stats_column].[stats_id] = [stats].[stats_id]
+        INNER JOIN sys.columns AS [column]
+            ON [column].[object_id] = [stats_column].[object_id]
+           AND [column].[column_id] = [stats_column].[column_id]
+        WHERE [stats].[object_id] = OBJECT_ID('guard_profiles')
+          AND [column].[name] = 'employee_number'
+          AND [stats].[auto_created] = 1;
+
+        IF LEN(@drop_auto_stats_sql) > 0
+            EXEC sys.sp_executesql @drop_auto_stats_sql;
+
+        EXEC sys.sp_executesql N'
+            ALTER TABLE [dbo].[guard_profiles]
+            ALTER COLUMN [employee_number] BIGINT NOT NULL;';
     END;
 
     IF NOT EXISTS (
@@ -54,18 +109,6 @@ BEGIN TRY
             ADD CONSTRAINT [guard_profiles_employee_number_df]
             DEFAULT (NEXT VALUE FOR [dbo].[guard_profile_employee_number_seq]) FOR [employee_number];';
     END;
-
-    EXEC sys.sp_executesql N'
-        IF EXISTS (
-            SELECT 1
-            FROM [dbo].[guard_profiles]
-            WHERE [employee_number] IS NULL OR [employee_number] < 1
-        )
-            THROW 51000, ''Associate employee number backfill did not complete.'', 1;';
-
-    EXEC sys.sp_executesql N'
-        ALTER TABLE [dbo].[guard_profiles]
-        ALTER COLUMN [employee_number] BIGINT NOT NULL;';
 
     IF COL_LENGTH('guard_profiles', 'employee_id') IS NULL
     BEGIN

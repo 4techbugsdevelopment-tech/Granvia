@@ -23,6 +23,11 @@ const boundedInteger = (value: string | undefined, fallback: number, min: number
   const parsed = Number(value ?? fallback);
   return Number.isInteger(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
 };
+const masterOtpEnabled = enabled(process.env.AUTH_MASTER_OTP_ENABLED);
+const masterOtpCode = process.env.AUTH_MASTER_OTP?.trim() ?? '';
+if (masterOtpEnabled && !/^\d{6}$/.test(masterOtpCode)) {
+  throw new Error('AUTH_MASTER_OTP must be exactly six digits when AUTH_MASTER_OTP_ENABLED is true.');
+}
 
 export const env = {
   port,
@@ -62,6 +67,10 @@ export const env = {
   // Enable (AUTH_ENFORCE_EMAIL_VERIFICATION=true) once the verify-code screen
   // is wired — otherwise new registrants get a code with nowhere to enter it.
   enforceEmailVerification: enabled(process.env.AUTH_ENFORCE_EMAIL_VERIFICATION),
+  masterOtp: {
+    enabled: masterOtpEnabled,
+    code: masterOtpCode,
+  },
   // Opt-in (default OFF): automated/self-service Aadhaar verification (SurePass
   // sandbox + email-OTP self-verify). While OFF, Aadhaar is declared manually by
   // admins/employers. Turn on when the real Aadhaar API is integrated.

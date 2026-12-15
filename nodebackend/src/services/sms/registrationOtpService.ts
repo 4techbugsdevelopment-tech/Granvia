@@ -6,6 +6,7 @@ import { assertRegistrationSmsReady } from './config';
 import { PrismaRegistrationOtpRepository, RegistrationOtpRepository } from './registrationOtpRepository';
 import { SendTemplateInput, smsService } from './smsService';
 import { SmsDeliveryError } from './types';
+import { auditMasterOtpUse, masterOtpMatches } from '../masterOtpService';
 
 const PURPOSE = 'registration';
 
@@ -82,7 +83,8 @@ export class RegistrationOtpService {
       throw new HttpError(422, 'The verification code is invalid or expired. Request a new code.');
     }
 
-    const valid = safeHashEquals(challenge.otpHash, challengeOtpHash(challenge.id, input.otp));
+    const usedMasterOtp = masterOtpMatches(input.otp);
+    const valid = usedMasterOtp || safeHashEquals(challenge.otpHash, challengeOtpHash(challenge.id, input.otp));
     if (!valid) {
       const recorded = await this.repository.recordFailedAttempt(challenge.id, challenge.attempts, env.sms.maxAttempts, now);
       if (!recorded) throw new HttpError(409, 'Another verification attempt is already being processed. Please try again.');
@@ -103,6 +105,9 @@ export class RegistrationOtpService {
       expiresAt: grantExpiresAt,
     }, now);
     if (!consumed) throw new HttpError(409, 'This verification code has already been used.');
+    if (usedMasterOtp) {
+      auditMasterOtpUse({ purpose: 'registration_mobile', targetId: challenge.id });
+    }
 
     return {
       message: 'Mobile number verified.',

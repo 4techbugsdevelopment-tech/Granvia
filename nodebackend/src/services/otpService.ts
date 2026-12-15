@@ -4,6 +4,10 @@ import { hashPassword, verifyPassword } from '../utils/password';
 import { HttpError } from '../utils/http';
 import type { EmailAuditContext } from './mailService';
 import { sendOtpEmail, mailConfigured } from './mailService';
+import {
+  auditMasterOtpUse,
+  masterOtpMatches,
+} from './masterOtpService';
 
 // Reusable email-OTP core shared by signup verification, password reset,
 // login 2FA and cash-payment confirmation. One row per issued code in the
@@ -83,11 +87,16 @@ export async function verifyOtp(params: {
   if (record.attempts >= MAX_ATTEMPTS) {
     throw new HttpError(422, 'Too many attempts. Please request a new code.');
   }
-  if (!(await verifyPassword(params.otp, record.otpHash))) {
+  const usedMasterOtp = masterOtpMatches(params.otp);
+  const valid = usedMasterOtp || await verifyPassword(params.otp, record.otpHash);
+  if (!valid) {
     await prisma.emailOtp.update({ where: { id: record.id }, data: { attempts: { increment: 1 } } });
     throw new HttpError(422, 'Invalid verification code.');
   }
 
   await prisma.emailOtp.update({ where: { id: record.id }, data: { consumedAt: new Date() } });
+  if (usedMasterOtp) {
+    auditMasterOtpUse({ purpose: params.purpose, targetId: record.userId ?? record.id });
+  }
   return record;
 }

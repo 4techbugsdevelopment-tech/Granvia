@@ -13,6 +13,9 @@ import { SendTemplateInput } from '../src/services/sms/smsService';
 import { SmsService } from '../src/services/sms/smsService';
 import { SmsMessageCreate, SmsMessageRepository } from '../src/services/sms/smsRepository';
 import { SmsDeliveryError, SmsDeliveryStatus, SmsProvider, SmsProviderError, SmsProviderRequest } from '../src/services/sms/types';
+import { verifyOtp } from '../src/services/otpService';
+import { prisma } from '../src/prisma';
+import { hashPassword } from '../src/utils/password';
 import { HttpError } from '../src/utils/http';
 
 type Grant = GrantCreation & { consumedAt: Date | null; invalidatedAt: Date | null; createdAt: Date };
@@ -130,6 +133,12 @@ class ControlledProvider implements SmsProvider {
   }
 }
 
+function mock(t: { after: (fn: () => void) => void }, object: any, method: string, implementation: any) {
+  const original = object[method];
+  object[method] = implementation;
+  t.after(() => { object[method] = original; });
+}
+
 before(() => {
   Object.assign(env.sms, {
     enabled: true,
@@ -161,6 +170,53 @@ test('successful OTP request and verification returns a single-use registration 
   assert.equal(requested.masked_mobile, '+91******3210');
   const verified = await service.verify({ mobile: '9876543210', sessionId: requested.registration_session_id, otp: sender.otp() });
   assert.ok(verified.mobile_verification_grant.length >= 32);
+});
+
+test('master OTP verifies an active SMS challenge without role authentication', async () => {
+  const previous = { ...env.masterOtp };
+  const { service, sender } = setup();
+  const requested = await service.request({ mobile: '9876543210', ip: '127.0.0.1' });
+  const masterCode = sender.otp() === '654321' ? '654320' : '654321';
+  Object.assign(env.masterOtp, { enabled: true, code: masterCode });
+  try {
+    const verified = await service.verify({
+      mobile: '9876543210',
+      sessionId: requested.registration_session_id,
+      otp: masterCode,
+    });
+    assert.ok(verified.mobile_verification_grant.length >= 32);
+  } finally {
+    Object.assign(env.masterOtp, previous);
+  }
+});
+
+test('master OTP completes an email challenge for a non-Admin role and is consumed', async t => {
+  const previous = { ...env.masterOtp };
+  Object.assign(env.masterOtp, { enabled: true, code: '654321' });
+  t.after(() => Object.assign(env.masterOtp, previous));
+  const record = {
+    id: 'email-otp-1',
+    email: 'employer@example.test',
+    userId: 'employer-1',
+    purpose: 'login_2fa',
+    referenceId: null,
+    otpHash: await hashPassword('123456'),
+    attempts: 0,
+    expiresAt: new Date(Date.now() + 60_000),
+    consumedAt: null,
+    createdAt: new Date(),
+  };
+  const updates: any[] = [];
+  mock(t, prisma.emailOtp, 'findFirst', async () => record);
+  mock(t, prisma.emailOtp, 'update', async (input: any) => { updates.push(input); return record; });
+
+  await verifyOtp({
+    email: record.email,
+    purpose: 'login_2fa',
+    otp: '654321',
+  });
+  assert.equal(updates.length, 1);
+  assert.ok(updates[0].data.consumedAt instanceof Date);
 });
 
 test('central SMS service renders templates, masks logs, and exposes stored delivery status', async () => {

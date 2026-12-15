@@ -1,20 +1,20 @@
 import 'dotenv/config';
 import { prisma } from '../src/prisma';
 
-type CountRow = { value: bigint | number | string };
+type CountRow = { value: string };
 const numeric = (value: bigint | number | string | null | undefined) => value == null ? null : Number(value);
 
 async function main() {
   const [profileCount] = await prisma.$queryRaw<CountRow[]>`
-    SELECT COUNT_BIG(*) AS [value] FROM [guard_profiles]
+    SELECT CONVERT(NVARCHAR(30), COUNT(*)) AS [value] FROM [guard_profiles]
   `;
   const [columns] = await prisma.$queryRaw<CountRow[]>`
-    SELECT COUNT_BIG(*) AS [value]
+    SELECT CONVERT(NVARCHAR(30), COUNT(*)) AS [value]
     FROM sys.columns
     WHERE [object_id] = OBJECT_ID('guard_profiles') AND [name] IN ('employee_number', 'employee_id')
   `;
   const [sequence] = await prisma.$queryRaw<CountRow[]>`
-    SELECT COUNT_BIG(*) AS [value]
+    SELECT CONVERT(NVARCHAR(30), COUNT(*)) AS [value]
     FROM sys.sequences
     WHERE [object_id] = OBJECT_ID('dbo.guard_profile_employee_number_seq')
   `;
@@ -42,22 +42,22 @@ async function main() {
     max_number: bigint | number | string | null;
   }>>`
     SELECT
-      COUNT_BIG(*) AS [profiles],
-      SUM(CASE WHEN [employee_id] IS NULL OR LTRIM(RTRIM([employee_id])) = '' THEN 1 ELSE 0 END) AS [missing_ids],
-      SUM(CASE WHEN [employee_id] IS NOT NULL AND [employee_id] NOT LIKE 'GREMP[0-9][0-9][0-9]%' THEN 1 ELSE 0 END) AS [invalid_format],
-      COUNT_BIG(DISTINCT [employee_id]) AS [distinct_ids],
-      COUNT_BIG(DISTINCT [employee_number]) AS [distinct_numbers],
-      MAX([employee_number]) AS [max_number]
+      CONVERT(NVARCHAR(30), COUNT(*)) AS [profiles],
+      CONVERT(NVARCHAR(30), SUM(CASE WHEN [employee_id] IS NULL OR LTRIM(RTRIM([employee_id])) = '' THEN 1 ELSE 0 END)) AS [missing_ids],
+      CONVERT(NVARCHAR(30), SUM(CASE WHEN [employee_id] IS NOT NULL AND [employee_id] NOT LIKE 'GREMP[0-9][0-9][0-9]%' THEN 1 ELSE 0 END)) AS [invalid_format],
+      CONVERT(NVARCHAR(30), COUNT(DISTINCT [employee_id])) AS [distinct_ids],
+      CONVERT(NVARCHAR(30), COUNT(DISTINCT [employee_number])) AS [distinct_numbers],
+      CONVERT(NVARCHAR(30), MAX([employee_number])) AS [max_number]
     FROM [guard_profiles]
   `;
-  const indexes = await prisma.$queryRaw<Array<{ name: string; is_unique: boolean }>>`
-    SELECT [name], [is_unique]
+  const indexes = await prisma.$queryRaw<Array<{ name: string; is_unique: number }>>`
+    SELECT [name], CONVERT(INT, [is_unique]) AS [is_unique]
     FROM sys.indexes
     WHERE [object_id] = OBJECT_ID('guard_profiles')
       AND [name] IN ('guard_profiles_employee_number_unique', 'guard_profiles_employee_id_unique')
   `;
-  const sequenceState = await prisma.$queryRaw<Array<{ current_value: bigint | number | string | null; start_value: bigint | number | string }>>`
-    SELECT [current_value], [start_value]
+  const sequenceState = await prisma.$queryRaw<Array<{ current_value: string | null; start_value: string }>>`
+    SELECT CONVERT(NVARCHAR(30), [current_value]) AS [current_value], CONVERT(NVARCHAR(30), [start_value]) AS [start_value]
     FROM sys.sequences
     WHERE [object_id] = OBJECT_ID('dbo.guard_profile_employee_number_seq')
   `;
