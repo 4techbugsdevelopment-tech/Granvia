@@ -5,28 +5,41 @@ BEGIN TRY
 
     IF COL_LENGTH('guard_profiles', 'employee_number') IS NULL
     BEGIN
-        ALTER TABLE [guard_profiles] ADD [employee_number] BIGINT NULL;
+        EXEC sys.sp_executesql N'ALTER TABLE [dbo].[guard_profiles] ADD [employee_number] BIGINT NULL;';
     END;
 
-    ;WITH [ordered_profiles] AS (
-        SELECT
-            [id],
-            ROW_NUMBER() OVER (ORDER BY [created_at] ASC, [id] ASC) AS [employee_number]
-        FROM [guard_profiles]
-        WHERE [employee_number] IS NULL
-    )
-    UPDATE [profile]
-    SET [employee_number] = [ordered].[employee_number]
-    FROM [guard_profiles] AS [profile]
-    INNER JOIN [ordered_profiles] AS [ordered] ON [ordered].[id] = [profile].[id];
+    EXEC sys.sp_executesql N'
+        DECLARE @existing_max BIGINT = ISNULL(
+            (SELECT MAX([employee_number]) FROM [dbo].[guard_profiles]),
+            0
+        );
 
-    DECLARE @next_employee_number BIGINT = ISNULL((SELECT MAX([employee_number]) FROM [guard_profiles]), 0) + 1;
+        ;WITH [ordered_profiles] AS (
+            SELECT
+                [id],
+                @existing_max + ROW_NUMBER() OVER (ORDER BY [created_at] ASC, [id] ASC) AS [employee_number]
+            FROM [dbo].[guard_profiles]
+            WHERE [employee_number] IS NULL
+        )
+        UPDATE [profile]
+        SET [employee_number] = [ordered].[employee_number]
+        FROM [dbo].[guard_profiles] AS [profile]
+        INNER JOIN [ordered_profiles] AS [ordered] ON [ordered].[id] = [profile].[id];';
+
+    DECLARE @next_employee_number BIGINT;
+    EXEC sys.sp_executesql
+        N'SELECT @next = ISNULL(MAX([employee_number]), 0) + 1 FROM [dbo].[guard_profiles];',
+        N'@next BIGINT OUTPUT',
+        @next = @next_employee_number OUTPUT;
 
     IF OBJECT_ID('dbo.guard_profile_employee_number_seq', 'SO') IS NULL
     BEGIN
-        EXEC(N'CREATE SEQUENCE [dbo].[guard_profile_employee_number_seq] AS BIGINT START WITH '
+        DECLARE @create_sequence_sql NVARCHAR(MAX) =
+            N'CREATE SEQUENCE [dbo].[guard_profile_employee_number_seq] AS BIGINT START WITH '
             + CONVERT(NVARCHAR(30), @next_employee_number)
-            + N' INCREMENT BY 1 MINVALUE 1 NO CYCLE CACHE 50;');
+            + N' INCREMENT BY 1 MINVALUE 1 NO CYCLE CACHE 50;';
+
+        EXEC sys.sp_executesql @create_sequence_sql;
     END;
 
     IF NOT EXISTS (
@@ -36,26 +49,35 @@ BEGIN TRY
           AND [name] = 'guard_profiles_employee_number_df'
     )
     BEGIN
-        ALTER TABLE [guard_profiles]
-        ADD CONSTRAINT [guard_profiles_employee_number_df]
-        DEFAULT (NEXT VALUE FOR [dbo].[guard_profile_employee_number_seq]) FOR [employee_number];
+        EXEC sys.sp_executesql N'
+            ALTER TABLE [dbo].[guard_profiles]
+            ADD CONSTRAINT [guard_profiles_employee_number_df]
+            DEFAULT (NEXT VALUE FOR [dbo].[guard_profile_employee_number_seq]) FOR [employee_number];';
     END;
 
-    IF EXISTS (SELECT 1 FROM [guard_profiles] WHERE [employee_number] IS NULL OR [employee_number] < 1)
-        THROW 51000, 'Associate employee number backfill did not complete.', 1;
+    EXEC sys.sp_executesql N'
+        IF EXISTS (
+            SELECT 1
+            FROM [dbo].[guard_profiles]
+            WHERE [employee_number] IS NULL OR [employee_number] < 1
+        )
+            THROW 51000, ''Associate employee number backfill did not complete.'', 1;';
 
-    ALTER TABLE [guard_profiles] ALTER COLUMN [employee_number] BIGINT NOT NULL;
+    EXEC sys.sp_executesql N'
+        ALTER TABLE [dbo].[guard_profiles]
+        ALTER COLUMN [employee_number] BIGINT NOT NULL;';
 
     IF COL_LENGTH('guard_profiles', 'employee_id') IS NULL
     BEGIN
-        ALTER TABLE [guard_profiles] ADD [employee_id] AS (
-            CONVERT(NVARCHAR(30), N'GREMP' +
-                CASE
-                    WHEN [employee_number] < 1000
-                        THEN RIGHT(N'000' + CONVERT(NVARCHAR(20), [employee_number]), 3)
-                    ELSE CONVERT(NVARCHAR(20), [employee_number])
-                END)
-        ) PERSISTED;
+        EXEC sys.sp_executesql N'
+            ALTER TABLE [dbo].[guard_profiles] ADD [employee_id] AS (
+                CONVERT(NVARCHAR(30), N''GREMP'' +
+                    CASE
+                        WHEN [employee_number] < 1000
+                            THEN RIGHT(N''000'' + CONVERT(NVARCHAR(20), [employee_number]), 3)
+                        ELSE CONVERT(NVARCHAR(20), [employee_number])
+                    END)
+            ) PERSISTED;';
     END;
 
     IF NOT EXISTS (
@@ -64,8 +86,9 @@ BEGIN TRY
           AND [name] = 'guard_profiles_employee_number_unique'
     )
     BEGIN
-        CREATE UNIQUE INDEX [guard_profiles_employee_number_unique]
-        ON [guard_profiles]([employee_number]);
+        EXEC sys.sp_executesql N'
+            CREATE UNIQUE INDEX [guard_profiles_employee_number_unique]
+            ON [dbo].[guard_profiles]([employee_number]);';
     END;
 
     IF NOT EXISTS (
@@ -74,8 +97,9 @@ BEGIN TRY
           AND [name] = 'guard_profiles_employee_id_unique'
     )
     BEGIN
-        CREATE UNIQUE INDEX [guard_profiles_employee_id_unique]
-        ON [guard_profiles]([employee_id]);
+        EXEC sys.sp_executesql N'
+            CREATE UNIQUE INDEX [guard_profiles_employee_id_unique]
+            ON [dbo].[guard_profiles]([employee_id]);';
     END;
 
     COMMIT TRANSACTION;
