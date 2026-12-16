@@ -19,6 +19,8 @@ import AgreementScreen from './screens/AgreementScreen';
 import AcceptedJobsScreen from './screens/AcceptedJobsScreen';
 import PayslipsScreen from './screens/PayslipsScreen';
 import { signOut } from '../services/authService';
+import { useAuth } from '../hooks/useAuth';
+import { exitAdminAssociateAccess } from '../lib/adminAssociateAccess';
 
 interface MobileAppProps {
   onLogout: () => void;
@@ -56,6 +58,8 @@ const MORE_ITEMS = [
 ];
 
 export default function MobileApp({ onLogout }: MobileAppProps) {
+  const { profile } = useAuth();
+  const adminAccess = profile?.admin_associate_access;
   const [screen, setScreen] = useState<Screen>(initialScreen);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pendingProposals, setPendingProposals] = useState(0);
@@ -108,6 +112,7 @@ export default function MobileApp({ onLogout }: MobileAppProps) {
 
   return (
     <div className="granvia-mobile flex flex-col w-full h-full" style={{ background: '#f1f5f9' }}>
+      {adminAccess && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950"><div><strong>Super Admin access:</strong> managing {adminAccess.associate_name}. <span className="text-amber-800">Associate status: {adminAccess.associate_status}. Changes apply to this associate.</span></div><button onClick={exitAdminAssociateAccess} className="rounded-lg border border-amber-400 px-2.5 py-1 font-semibold">Return to Super Admin</button></div>}
       {/* Scrollable content area */}
       <div
         ref={scrollRef}

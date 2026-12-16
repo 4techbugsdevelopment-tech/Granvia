@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Plus, Eye, Shield, ShieldOff,
-  Phone, Mail, MapPin, XCircle, User, AlertCircle, Pencil, Trash2
+  Phone, Mail, MapPin, XCircle, User, AlertCircle, Pencil, Trash2, ExternalLink
 } from 'lucide-react';
 import { Guard } from '../../lib/storage';
 import { listGuards, setGuardAccountStatus, declareGuardAadhaar, getAdminGuardAgreement, fetchAdminGuardAgreementPdf, updateGuard, updateGuardVerificationStatus, deleteGuard, resetGuardPassword } from '../../services/adminGuardService';
@@ -13,12 +13,18 @@ import { FeedbackBanner } from './_adminUi';
 import { previewUrl } from '../../lib/fileUrls';
 import { emailAssociateDocument, getAssociateProfile, type AssociateProfile } from '../../services/associateProfileService';
 import { formatGC } from '../../components/currency/CurrencyAmount';
+import { useAuth } from '../../hooks/useAuth';
+import { adminAssociateUrl } from '../../lib/adminAssociateAccess';
 
 interface GuardListProps {
   onAddGuard: () => void;
 }
 
 export default function GuardList({ onAddGuard }: GuardListProps) {
+  const { profile } = useAuth();
+  const associateName = (guard: Guard) => profile?.role === 'super_admin'
+    ? <a href={adminAssociateUrl(guard.id)} target="_blank" rel="noopener noreferrer" onClick={event => event.stopPropagation()} title={`Manage ${guard.fullName} in a new tab`} className="font-semibold text-blue-800 underline decoration-blue-200 underline-offset-4 hover:text-blue-600">{guard.fullName} <ExternalLink size={12} className="inline" /></a>
+    : guard.fullName;
   const [guards, setGuards] = useState<Guard[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -301,7 +307,7 @@ export default function GuardList({ onAddGuard }: GuardListProps) {
         {filtered.map(guard => (
           <div key={guard.id} className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm">
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0"><p className="break-words font-semibold text-gray-900">{guard.fullName}</p><p className="text-xs font-mono font-semibold" style={{ color: '#8b1a1a' }}>{guard.employeeId || 'ID pending migration'}</p><p className="break-all text-xs text-gray-500">{guard.email}</p><p className="text-xs text-gray-400">{guard.mobile}</p></div>
+              <div className="min-w-0"><p className="break-words font-semibold text-gray-900">{associateName(guard)}</p><p className="text-xs font-mono font-semibold" style={{ color: '#8b1a1a' }}>{guard.employeeId || 'ID pending migration'}</p><p className="break-all text-xs text-gray-500">{guard.email}</p><p className="text-xs text-gray-400">{guard.mobile}</p></div>
               <span className="rounded-full px-2.5 py-1 text-xs font-semibold" style={{ color: statusColor(guard.status), background: statusBg(guard.status) }}>{guard.status}</span>
             </div>
             <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
@@ -358,7 +364,7 @@ export default function GuardList({ onAddGuard }: GuardListProps) {
                           {guard.fullName.charAt(0)}
                         </div>
                         <div>
-                          <div className="text-sm font-semibold text-gray-900">{guard.fullName}</div>
+                          <div className="text-sm font-semibold text-gray-900">{associateName(guard)}</div>
                           <div className="text-xs text-gray-400">{guard.gender} · {guard.experience}</div>
                         </div>
                       </div>

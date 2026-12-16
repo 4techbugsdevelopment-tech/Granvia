@@ -29,6 +29,7 @@ import GranviaLogo from './components/GranviaLogo';
 import { Tilt } from './components/fx';
 import { useAuth } from './hooks/useAuth';
 import { exitAdminEmployerAccess, getAdminEmployerId } from './lib/adminEmployerAccess';
+import { exitAdminAssociateAccess, getAdminAssociateId } from './lib/adminAssociateAccess';
 
 const Globe = lazy(() => import('./components/fx/Globe'));
 const ThreeScene = lazy(() => import('./components/fx/ThreeScene'));
@@ -461,6 +462,9 @@ function AppShell() {
   }
   if (getAdminEmployerId() && !profile?.admin_employer_access) {
     return <div className="min-h-screen grid place-items-center bg-slate-50 p-6"><div className="max-w-lg space-y-4 rounded-2xl bg-white p-8 shadow-sm"><h1 className="text-xl font-bold">Unable to open employer account</h1><p className="text-gray-600">An active Super Admin login and a valid employer account are required. Your Super Admin login has not been changed.</p><div className="flex gap-4"><button className="rounded-xl bg-slate-900 px-4 py-2 text-white" onClick={() => window.location.reload()}>Retry</button><button onClick={exitAdminEmployerAccess}>Return to Super Admin</button></div></div></div>;
+  }
+  if (getAdminAssociateId() && !profile?.admin_associate_access) {
+    return <div className="min-h-screen grid place-items-center bg-slate-50 p-6"><div className="max-w-lg space-y-4 rounded-2xl bg-white p-8 shadow-sm"><h1 className="text-xl font-bold">Unable to open associate account</h1><p className="text-gray-600">An active Super Admin login and a valid associate account are required. Your Super Admin login has not been changed.</p><div className="flex gap-4"><button className="rounded-xl bg-slate-900 px-4 py-2 text-white" onClick={() => window.location.reload()}>Retry</button><button onClick={exitAdminAssociateAccess}>Return to Super Admin</button></div></div></div>;
   }
 
   const handleModeSelect = (m: AppMode) => {

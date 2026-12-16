@@ -475,8 +475,9 @@ export async function testEmail(req: Request, res: Response) {
 }
 
 export async function logout(req: Request, res: Response) {
-  // Closing an employer workspace must never revoke the real admin's token.
+  // Closing a managed workspace must never revoke the real admin's token.
   if (req.header('x-admin-employer-id') !== undefined) return res.json({ message: 'Employer workspace closed. Super Admin session unchanged.' });
+  if (req.header('x-admin-associate-id') !== undefined) return res.json({ message: 'Associate workspace closed. Super Admin session unchanged.' });
   const authorization = req.header('authorization') ?? '';
   const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   if (token) await revokeToken(token);
@@ -487,7 +488,11 @@ export async function me(req: Request, res: Response) {
   const user = req.user!;
   const { employerProfile, guardProfile } = await loadProfiles(user.id, user.role);
   return res.json(
-    meResponse({ ...await adminEmployeeSession(user), adminEmployerAccess: req.adminEmployerAccess }, employerProfile, guardProfile)
+    meResponse({
+      ...await adminEmployeeSession(user),
+      adminEmployerAccess: req.adminEmployerAccess,
+      adminAssociateAccess: req.adminAssociateAccess,
+    }, employerProfile, guardProfile)
   );
 }
 

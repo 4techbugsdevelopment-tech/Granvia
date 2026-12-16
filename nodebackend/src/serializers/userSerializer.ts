@@ -13,6 +13,7 @@ export function serializeUser(user: Record<string, unknown>) {
     admin_permissions: user.adminPermissions,
     admin_role_name: user.adminRoleName,
     admin_employer_access: user.adminEmployerAccess,
+    admin_associate_access: user.adminAssociateAccess,
     profile_type: user.profileType,
     account_status: user.accountStatus,
     avatar_url: user.avatarUrl,

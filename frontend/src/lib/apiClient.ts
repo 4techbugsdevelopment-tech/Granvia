@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { notifyAuthChange } from './authBus';
 import { getAdminEmployerId } from './adminEmployerAccess';
+import { getAdminAssociateId } from './adminAssociateAccess';
 
 // Relative by default so the same build works on localhost and production:
 // - dev: Vite proxies /api -> backend (see vite.config.ts server.proxy)
@@ -52,13 +53,15 @@ apiClient.interceptors.request.use((config) => {
   }
   const employerId = getAdminEmployerId();
   if (employerId) config.headers['X-Admin-Employer-Id'] = employerId;
+  const associateId = getAdminAssociateId();
+  if (associateId) config.headers['X-Admin-Associate-Id'] = associateId;
   return config;
 });
 
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error?.response?.status === 401 && getStoredToken() && !getAdminEmployerId()) {
+    if (error?.response?.status === 401 && getStoredToken() && !getAdminEmployerId() && !getAdminAssociateId()) {
       setStoredToken(null);
       notifyAuthChange();
     }

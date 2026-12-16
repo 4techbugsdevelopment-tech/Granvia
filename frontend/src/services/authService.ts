@@ -1,6 +1,7 @@
 import { apiClient, getStoredToken, setStoredToken } from '../lib/apiClient';
 import { notifyAuthChange } from '../lib/authBus';
 import { exitAdminEmployerAccess, getAdminEmployerId } from '../lib/adminEmployerAccess';
+import { exitAdminAssociateAccess, getAdminAssociateId } from '../lib/adminAssociateAccess';
 import { EmployerProfileRow, GuardProfileRow, ProfileRow, UserRole } from '../lib/apiTypes';
 
 export type AppSession = {
@@ -230,6 +231,7 @@ export async function requestPasswordOtp(email: string) {
 /** Forgot-password is an explicit return to unauthenticated state. */
 export function clearLocalSessionForPasswordReset() {
   if (getAdminEmployerId()) exitAdminEmployerAccess();
+  if (getAdminAssociateId()) exitAdminAssociateAccess();
   setStoredToken(null);
   notifyAuthChange();
 }
@@ -249,6 +251,7 @@ export async function resetPassword(email: string, otp: string, password: string
 
 export async function signOut() {
   if (getAdminEmployerId()) { exitAdminEmployerAccess(); return; }
+  if (getAdminAssociateId()) { exitAdminAssociateAccess(); return; }
   const token = getStoredToken();
   try {
     await apiClient.post('/auth/logout', undefined, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);

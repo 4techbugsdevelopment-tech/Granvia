@@ -3,6 +3,7 @@ import { prisma } from '../prisma';
 import { resolveTokenUserId } from '../utils/token';
 import { adminEmployeeSession } from '../services/adminEmployeeSession';
 import { applyAdminEmployerAccess } from '../services/adminEmployerAccess';
+import { applyAdminAssociateAccess } from '../services/adminAssociateAccess';
 
 // Augment Express Request with the authenticated user + raw token.
 declare global {
@@ -16,6 +17,10 @@ declare global {
       adminEmployerAccess?: {
         actor_id: string; actor_name: string; employer_id: string;
         employer_name: string; employer_status: string;
+      };
+      adminAssociateAccess?: {
+        actor_id: string; actor_name: string; associate_id: string;
+        associate_name: string; associate_status: string;
       };
       delegatedAdminOwnerId?: string;
       delegatedAdminPermissions?: string[];
@@ -66,7 +71,10 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     catch (error) { return next(error); }
   }
   req.bearerToken = bearer;
-  try { await applyAdminEmployerAccess(req); }
+  try {
+    await applyAdminEmployerAccess(req);
+    await applyAdminAssociateAccess(req);
+  }
   catch (error) { return next(error); }
   if (req.adminEmployerAccess) {
     res.set('Cache-Control', 'no-store');
@@ -74,6 +82,16 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     res.once('finish', () => {
       console.info('[admin-employer-access]', JSON.stringify({
         actor_id: access.actor_id, employer_id: access.employer_id,
+        method: req.method, path: req.originalUrl.split('?')[0], status: res.statusCode,
+      }));
+    });
+  }
+  if (req.adminAssociateAccess) {
+    res.set('Cache-Control', 'no-store');
+    const access = req.adminAssociateAccess;
+    res.once('finish', () => {
+      console.info('[admin-associate-access]', JSON.stringify({
+        actor_id: access.actor_id, associate_id: access.associate_id,
         method: req.method, path: req.originalUrl.split('?')[0], status: res.statusCode,
       }));
     });

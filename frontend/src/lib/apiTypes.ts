@@ -12,6 +12,10 @@ export interface ProfileRow {
     actor_id: string; actor_name: string; employer_id: string;
     employer_name: string; employer_status: string;
   };
+  admin_associate_access?: {
+    actor_id: string; actor_name: string; associate_id: string;
+    associate_name: string; associate_status: string;
+  };
   profile_type: string | null;
   account_status: string;
   avatar_url: string | null;
