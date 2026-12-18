@@ -382,6 +382,12 @@ function AppShell() {
         return;
       }
       if (!profile) {
+        // Keep the shared role-selection page publicly accessible. Individual
+        // portal routes can still send signed-out users to universal login.
+        if (routeMode === 'landing') {
+          setMode('landing');
+          return;
+        }
         setMode('login');
         if (routeMode !== 'login') setPathForMode('login', true);
         return;
